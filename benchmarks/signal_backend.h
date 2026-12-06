@@ -19,10 +19,15 @@ public:
   unsigned captures() const { return captures_; }
   unsigned deferred() const { return deferred_; }
   unsigned interior_captures() const { return interior_; }
-  unsigned sends() const { return sends_.load(); }
-  unsigned rearms() const { return rearms_; }
+  uint64_t sends() const { return sends_.load(); }
+  uint64_t rearms() const { return rearms_; }
   void corrupt_next_capture(unsigned mask = 3) { corrupt_ = mask; } // GPR=1, SIMD=2; tests only.
   bool continuation_ok() const { return continuation_ok_; }
+#ifdef SILO_MEASURE_SIGNAL_TIMESTAMPS
+  uint64_t capture_timestamp_ns() const {
+    return capture_time_valid_ ? uint64_t(capture_seconds_) * 1000000000ULL + capture_nanoseconds_ : 0;
+  }
+#endif
 private:
   static void handler(int, siginfo_t *, void *);
   static void landing(SignalBackend *) noexcept;
@@ -38,7 +43,10 @@ private:
   greg_t rip_ = 0, rsp_ = 0, rdi_ = 0;
   sigset_t frame_mask_{};
   volatile sig_atomic_t eligible_ = 0, handlers_ = 0, captures_ = 0, deferred_ = 0, corrupt_ = 0, interior_ = 0, pending_ = 0;
-  std::atomic<unsigned> sends_{0};
-  unsigned rearms_ = 0;
+#ifdef SILO_MEASURE_SIGNAL_TIMESTAMPS
+  volatile sig_atomic_t capture_seconds_ = 0, capture_nanoseconds_ = 0, capture_time_valid_ = 0;
+#endif
+  std::atomic<uint64_t> sends_{0};
+  uint64_t rearms_ = 0;
   bool continuation_ok_ = true;
 };

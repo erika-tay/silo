@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -72,7 +73,7 @@ def validate(config, allowed):
     has_cooperative = False
     has_context = False
     for variant in config["variants"]:
-        optional_variant = {"cpus", "policy"} if mode == "queued" else {"cpus"}
+        optional_variant = {"cpus", "policy", "worker_cpus", "producer_cpu", "numa_node"} if mode == "queued" else {"cpus"}
         require(isinstance(variant, dict) and {"workers", "warehouses"} <= variant.keys()
                 <= {"workers", "warehouses"} | optional_variant, "invalid variant keys")
         workers, warehouses = variant["workers"], variant["warehouses"]
@@ -97,6 +98,22 @@ def validate(config, allowed):
                     and len(set(cpus)) == len(cpus), "cpus must be a nonempty list of distinct CPU IDs")
             require(allowed is not None and set(cpus) <= set(allowed),
                     "explicit cpus require Linux and must belong to the inherited allocation")
+        if "worker_cpus" in variant or "producer_cpu" in variant:
+            worker_cpus = variant.get("worker_cpus")
+            producer_cpu = variant.get("producer_cpu")
+            require(isinstance(worker_cpus, list) and len(worker_cpus) == workers
+                    and all(integer(cpu, 0, 1023) for cpu in worker_cpus)
+                    and integer(producer_cpu, 0, 1023)
+                    and len(set(worker_cpus + [producer_cpu])) == workers + 1,
+                    "placement requires distinct worker and producer CPUs")
+            mask = variant.get("cpus", allowed)
+            require(allowed is not None and mask is not None
+                    and set(worker_cpus + [producer_cpu]) <= set(mask)
+                    and set(worker_cpus + [producer_cpu]) <= set(allowed),
+                    "placement CPUs must belong to the process and inherited masks")
+        if "numa_node" in variant:
+            require(integer(variant["numa_node"], 0) and shutil.which("numactl") is not None,
+                    "numa_node requires a nonnegative node and numactl")
     if has_context:
         require("q2_variant" in queue, "Cooperative requires a mixed Q2 workload")
     if "yield_interval" in config:
@@ -195,8 +212,13 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
             seeds["q2_supplier_loader"] = 51271928
         for setting, value in queue.items():
             benchmark += [f"--queued-{setting}", str(value)]
+        if "worker_cpus" in variant:
+            benchmark += ["--queued-worker-cpus", ",".join(map(str, variant["worker_cpus"])),
+                          "--queued-producer-cpu", str(variant["producer_cpu"])]
     cpus = variant.get("cpus")
     command = (["taskset", "--cpu-list", ",".join(map(str, cpus))] if cpus else []) + benchmark
+    if "numa_node" in variant:
+        command = ["numactl", "--membind", str(variant["numa_node"])] + command
     workload = "TPC-C New-Order/Payment (I06)" if queue else "stock TPC-C mix"
     if q2_variant:
         workload = {
@@ -215,7 +237,10 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
         "variant": variant_index, "workers": workers, "warehouses": warehouses, "seeds": seeds,
         "queue": queue, "phases_s": phases, "timeout_s": config["timeout_s"], "command": command,
         "cpu_placement": {"inherited_allowed": allowed, "process_mask": cpus or allowed,
-                          "worker_cpu_ids": None, "sender_cpu_id": None},
+                          "worker_cpu_ids": None, "sender_cpu_id": None,
+                          "requested_worker_cpu_ids": variant.get("worker_cpus"),
+                          "requested_sender_cpu_id": variant.get("producer_cpu"),
+                          "requested_memory_node": variant.get("numa_node")},
         "policy": policy,
         "q2_variant": q2_variant, "logging": "disabled", "workload": workload,
         "yield_interval": yield_interval, "starvation_threshold": starvation_threshold,
@@ -223,6 +248,41 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
         "retry_limit": 100 if queue else None, "batch_metadata": "../batch.json",
         "state": "planned", "exit_status": None,
     }
+
+
+def record_placement(manifest, stderr_path):
+    placement = manifest["cpu_placement"]
+    workers = placement.get("requested_worker_cpu_ids")
+    if workers is None:
+        return True
+    expected = {("worker", index): cpu for index, cpu in enumerate(workers)}
+    expected[("producer", 0)] = placement["requested_sender_cpu_id"]
+    observations = {}
+    pattern = re.compile(r"^placement role=(worker|producer) worker=(\d+) tid=(\d+) "
+                         r"requested=(\d+) effective=(\d+) observed=(-?\d+) phase=(start|end)$")
+    for line in stderr_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = pattern.fullmatch(line)
+        if not match:
+            continue
+        role, worker, tid, requested, effective, observed, phase = match.groups()
+        key = (role, int(worker), phase)
+        if key in observations:
+            return False
+        observations[key] = tuple(map(int, (tid, requested, effective, observed)))
+    for (role, worker), cpu in expected.items():
+        start = observations.get((role, worker, "start"))
+        end = observations.get((role, worker, "end"))
+        if not start or not end or start[0] != end[0] or start[1:] != (cpu, cpu, cpu) or end[1:] != (cpu, cpu, cpu):
+            return False
+    if len(observations) != 2 * len(expected):
+        return False
+    placement["worker_cpu_ids"] = workers
+    placement["sender_cpu_id"] = placement["requested_sender_cpu_id"]
+    placement["observed_threads"] = [
+        {"role": role, "worker": worker, "tid": observations[(role, worker, "start")][0], "cpu": cpu}
+        for (role, worker), cpu in expected.items()
+    ]
+    return True
 
 
 def execute(run_dir, manifest):
@@ -246,6 +306,9 @@ def execute(run_dir, manifest):
     except OSError as error:
         manifest.update(state="launch_failed", error=str(error))
     finally:
+        if manifest["state"] == "finished" and manifest["exit_status"] == 0:
+            if not record_placement(manifest, run_dir / "stderr.log"):
+                manifest.update(state="invalid_placement", error="missing or inconsistent thread placement evidence")
         manifest.update(finished_at_utc=utc_now(), wall_elapsed_s=time.monotonic() - start)
         write_json(metadata_path, manifest)
     return manifest["state"] == "finished" and manifest["exit_status"] == 0

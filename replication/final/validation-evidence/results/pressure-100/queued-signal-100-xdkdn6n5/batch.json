@@ -1,0 +1,61 @@
+{
+  "contract_version": 1,
+  "batch_id": "queued-signal-100-xdkdn6n5",
+  "config": {
+    "name": "queued-signal-100",
+    "format": "queued",
+    "policy": "wait",
+    "variants": [
+      {
+        "workers": 1,
+        "warehouses": 1,
+        "policy": "linux-signal"
+      },
+      {
+        "workers": 2,
+        "warehouses": 2,
+        "policy": "linux-signal"
+      }
+    ],
+    "repeats": 1,
+    "phases_s": {
+      "warmup": 0,
+      "measurement": 3,
+      "drain_limit": 10
+    },
+    "timeout_s": 210,
+    "queue": {
+      "first_seed": 1,
+      "interval_us": 1000,
+      "batch_per_worker": 4,
+      "global_capacity_per_worker": 4,
+      "worker_capacity": 4,
+      "q2_variant": "q2_min_stock_v1"
+    },
+    "starvation_threshold": 100
+  },
+  "created_at_utc": "2026-12-06T07:41:13+00:00",
+  "hostname": "bok",
+  "platform": "Linux-7.0.0-28-generic-x86_64-with-glibc2.39",
+  "slurm_job_id": null,
+  "source_checkout": "/tmp/silo-final-validation-work",
+  "revisions": {
+    "masstree": {
+      "head": "1150824e6a10a0384ba4bfed6b916ce62f96315f",
+      "tracked_diff_sha256": "74783f4a4c0a0a66152b97ef8a2dfc87a8be710777c6fd6f2fecc353c8d9bfb1",
+      "untracked_paths": []
+    },
+    "silo": {
+      "head": "97d4cb62fc80b46e19719db78eb910a95f9db2da",
+      "tracked_diff_sha256": "5c708088284113b6baab74a6d5a0e96bfdb60d4c7d6268eda42ae7895155e4e8",
+      "untracked_paths": []
+    }
+  },
+  "binary_sha256": "b354393f5743ffcc7089a5ff0302b5666c760e7a5c7a00587dc78dcec7a9a750",
+  "build_info": "local Linux functional validation; WORKER_CONTEXTS=1; compiler and flags in environment.log and build.log",
+  "tool_sha256": "aa84e6a43543b67c9d337c0a3b0b227745d12f712f14a306f9f2a6b583afe107",
+  "run_ids": [
+    "queued-signal-100-xdkdn6n5-r1-v1",
+    "queued-signal-100-xdkdn6n5-r1-v2"
+  ]
+}

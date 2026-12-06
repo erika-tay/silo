@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "scope": "queued accounting only",
+  "accounting_passed": true,
+  "native_accepted": false,
+  "native_acceptance_pending": [
+    "host and binary identity",
+    "thread and NUMA evidence",
+    "matched triplets",
+    "signal and continuation evidence",
+    "complete sample and workload checks"
+  ],
+  "runs": [
+    {
+      "run_id": "queued-signal-100-xdkdn6n5-r1-v1",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "run_id": "queued-signal-100-xdkdn6n5-r1-v2",
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}

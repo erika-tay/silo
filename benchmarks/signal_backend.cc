@@ -7,6 +7,9 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef SILO_MEASURE_SIGNAL_TIMESTAMPS
+#include <time.h>
+#endif
 
 extern "C" uint64_t silo_signal_window(const uint64_t *, unsigned);
 extern "C" char silo_signal_begin[], silo_signal_end[];
@@ -169,6 +172,7 @@ SignalBackend::~SignalBackend() {
 }
 
 void SignalBackend::send() {
+  if (sends_.load() == UINT64_MAX) throw std::overflow_error("signal send counter overflow");
   checked(pthread_kill(thread_, SIGUSR2), "pthread_kill SIGUSR2");
   ++sends_;
 }
@@ -178,6 +182,7 @@ void SignalBackend::window(WorkerContext &context, bool eligible, unsigned round
   context_ = &context;
   eligible_ = eligible;
   if (eligible && pending_) {
+    if (rearms_ == UINT64_MAX) throw std::overflow_error("signal rearm counter overflow");
     checked(pthread_kill(thread_, SIGUSR2), "rearm deferred signal");
     ++rearms_;
   }
@@ -185,6 +190,8 @@ void SignalBackend::window(WorkerContext &context, bool eligible, unsigned round
   const uint64_t result = silo_signal_window(&mask, rounds);
   continuation_ok_ &= result == uint64_t(rounds) * (uint64_t(rounds) + 1) / 2;
   eligible_ = 0;
+  if (handlers_ == INT_MAX || captures_ == INT_MAX || deferred_ == INT_MAX || interior_ == INT_MAX)
+    throw std::overflow_error("signal handler counter saturated");
 }
 
 void SignalBackend::handler(int, siginfo_t *, void *raw) {
@@ -199,6 +206,18 @@ void SignalBackend::handler(int, siginfo_t *, void *raw) {
     increment(self->deferred_);
     return;
   }
+#ifdef SILO_MEASURE_SIGNAL_TIMESTAMPS
+  const int saved_errno = errno;
+  timespec timestamp;
+  if (clock_gettime(CLOCK_MONOTONIC, &timestamp) == 0 && timestamp.tv_sec <= INT_MAX) {
+    self->capture_seconds_ = static_cast<sig_atomic_t>(timestamp.tv_sec);
+    self->capture_nanoseconds_ = static_cast<sig_atomic_t>(timestamp.tv_nsec);
+    self->capture_time_valid_ = 1;
+  } else {
+    self->capture_time_valid_ = 0;
+  }
+  errno = saved_errno;
+#endif
   increment(self->captures_);
   self->pending_ = 0;
   if (rip > reinterpret_cast<uintptr_t>(silo_signal_begin) &&

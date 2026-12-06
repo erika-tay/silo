@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <thread>
 #include <chrono>
+#include <sched.h>
 
 static void check_at(bool ok, int line) { if (!ok) { std::fprintf(stderr, "FAIL signal backend line=%d\n", line); std::abort(); } }
 #define check(value) check_at((value), __LINE__)
@@ -39,6 +40,21 @@ struct Test {
 };
 
 int main() {
+  int receiver_cpu = -1, sender_cpu = -1;
+  const char *cpus = std::getenv("SILO_SIGNAL_TEST_CPUS");
+  if (cpus) {
+    char extra;
+    cpu_set_t allowed;
+    check(std::sscanf(cpus, "%d,%d%c", &receiver_cpu, &sender_cpu, &extra) == 2);
+    check(receiver_cpu >= 0 && receiver_cpu < CPU_SETSIZE &&
+          sender_cpu >= 0 && sender_cpu < CPU_SETSIZE && receiver_cpu != sender_cpu);
+    check(sched_getaffinity(0, sizeof(allowed), &allowed) == 0 &&
+          CPU_ISSET(receiver_cpu, &allowed) && CPU_ISSET(sender_cpu, &allowed));
+    cpu_set_t receiver_mask;
+    CPU_ZERO(&receiver_mask);
+    CPU_SET(receiver_cpu, &receiver_mask);
+    check(sched_setaffinity(0, sizeof(receiver_mask), &receiver_mask) == 0);
+  }
   for (unsigned corrupt : {0u, 1u, 2u}) {
     Test test(corrupt);
     WorkerContext context(Test::run, &test);
@@ -48,6 +64,12 @@ int main() {
     // protected sends above finish before releasing it at the first handoff.
     std::atomic<bool> start{false};
     std::thread sender([&] {
+      if (sender_cpu >= 0) {
+        cpu_set_t sender_mask;
+        CPU_ZERO(&sender_mask);
+        CPU_SET(sender_cpu, &sender_mask);
+        check(sched_setaffinity(0, sizeof(sender_mask), &sender_mask) == 0);
+      }
       while (!start.load() || !test.ready.load()) std::this_thread::yield();
       while (!stop.load()) {
         test.signal.send();

@@ -1,0 +1,7 @@
+$ bash -n scrpt/validate_native.sh
+exit status: 0
+$ bash scrpt/validate_native.sh --help
+Usage: bash scrpt/validate_native.sh SOURCE_DIR NEW_WORK_DIR NEW_EVIDENCE_DIR
+SOURCE_DIR must have an initialized, clean pinned Masstree submodule.
+Set SILO_ENVIRONMENT_LABEL and optionally SILO_OPTFLAGS for the run.
+exit status: 0

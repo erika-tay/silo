@@ -422,7 +422,11 @@ void Driver::on_record_read(size_t worker) {
         s.clock() < s.drain_deadline.load(std::memory_order_acquire)) {
       const unsigned before = w.signal ? w.signal->captures() : 0;
       if (w.signal) w.signal->window(scheduler.context, true);
-      if (!w.signal || w.signal->captures() == before) scheduler.context.yield();
+      if (!w.signal || w.signal->captures() == before) {
+        if (s.config.policy == Policy::linux_signal)
+          ++w.notifications.voluntary_fallbacks;
+        scheduler.context.yield();
+      }
       if (w.signal && !w.signal->continuation_ok()) throw std::runtime_error("signal continuation canary");
       ++w.notifications.switches;
     }
@@ -719,6 +723,8 @@ void write_results(const Driver &driver, std::ostream &out, std::ostream &summar
             << " signal_sends=" << n.signal_sends << " real_handlers=" << n.signal_handlers
             << " async_captures=" << n.signal_captures << " signal_deferred=" << n.signal_deferred
             << " signal_rearms=" << n.signal_rearms
+            << " queue_fallbacks=" << n.queue_fallbacks
+            << " voluntary_fallbacks=" << n.voluntary_fallbacks
             << " switches=" << n.switches << " low_resumes=" << n.low_resumes << '\n';
     const StarvationStats stats = driver.starvation_stats(i);
     summary << "starvation phase=" << phase << " worker=" << i

@@ -1,0 +1,142 @@
+{
+  "contract_version": 1,
+  "run_id": "silo-runner-smoke-lm19yrbl-r1-v1",
+  "config": "queued-tpcc-smoke",
+  "format": "queued",
+  "repeat": 1,
+  "variant": 1,
+  "workers": 1,
+  "warehouses": 1,
+  "seeds": {
+    "tpcc_serial_loaders": {
+      "warehouse": 9324,
+      "item": 235443,
+      "stock": 89785943,
+      "district": 129856349,
+      "customer": 923587856425,
+      "order": 2343352
+    },
+    "tpcc_worker_seed_generator": 23984543,
+    "queued_measurement": 1,
+    "queued_warmup": null
+  },
+  "queue": {
+    "interval-us": 100000,
+    "batch-size": 4,
+    "global-capacity": 4,
+    "worker-capacity": 4,
+    "warmup": 0,
+    "drain": 5,
+    "seed": 1
+  },
+  "phases_s": {
+    "warmup": 0,
+    "measurement": 1,
+    "drain_limit": 5
+  },
+  "timeout_s": 30,
+  "command": [
+    "numactl",
+    "--membind",
+    "0",
+    "/tmp/silo-native-patched/out-perf.masstree.contexts/benchmarks/dbtest",
+    "--db-type",
+    "ndb-proto2",
+    "--bench",
+    "tpcc",
+    "--scale-factor",
+    "1",
+    "--num-threads",
+    "1",
+    "--runtime",
+    "1",
+    "--verbose",
+    "--queued",
+    "silo-runner-smoke-lm19yrbl-r1-v1",
+    "--queued-interval-us",
+    "100000",
+    "--queued-batch-size",
+    "4",
+    "--queued-global-capacity",
+    "4",
+    "--queued-worker-capacity",
+    "4",
+    "--queued-warmup",
+    "0",
+    "--queued-drain",
+    "5",
+    "--queued-seed",
+    "1",
+    "--queued-worker-cpus",
+    "1",
+    "--queued-producer-cpu",
+    "0"
+  ],
+  "cpu_placement": {
+    "inherited_allowed": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "process_mask": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "worker_cpu_ids": [
+      1
+    ],
+    "sender_cpu_id": 0,
+    "requested_worker_cpu_ids": [
+      1
+    ],
+    "requested_sender_cpu_id": 0,
+    "requested_memory_node": 0,
+    "observed_threads": [
+      {
+        "role": "worker",
+        "worker": 0,
+        "tid": 16534,
+        "cpu": 1
+      },
+      {
+        "role": "producer",
+        "worker": 0,
+        "tid": 16526,
+        "cpu": 0
+      }
+    ]
+  },
+  "policy": "wait",
+  "q2_variant": null,
+  "logging": "disabled",
+  "workload": "TPC-C New-Order/Payment (I06)",
+  "yield_interval": null,
+  "starvation_threshold": 100,
+  "starvation_clock": "CLOCK_MONOTONIC nanoseconds",
+  "retry_limit": 100,
+  "batch_metadata": "../batch.json",
+  "state": "finished",
+  "exit_status": 0,
+  "started_at_utc": "2026-12-06T07:28:17+00:00",
+  "finished_at_utc": "2026-12-06T07:28:19+00:00",
+  "wall_elapsed_s": 2.020097425000131
+}

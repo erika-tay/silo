@@ -4,6 +4,7 @@ set -euxo pipefail
 test "$(uname -s)" = Linux
 test "$(uname -m)" = x86_64
 test $# = 1
+environment_label=${SILO_ENVIRONMENT_LABEL:-Linux-signal backend in emulated Linux}
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd)
 exec > >(tee "$evidence/validation.log") 2>&1
@@ -11,7 +12,8 @@ trap 'status=$?; printf "%s\n" "$status" > "$evidence/exit-status"' EXIT
 git rev-parse HEAD > "$evidence/source-base"
 git diff --binary HEAD > "$evidence/source-tracked.diff"
 test "$(git -C masstree rev-parse HEAD)" = 1150824e6a10a0384ba4bfed6b916ce62f96315f
-{ uname -a; cat /etc/os-release; c++ --version; getconf GNU_LIBC_VERSION; lscpu; taskset -pc "$$"; } > "$evidence/environment.log"
+{ uname -a; cat /etc/os-release; c++ --version; getconf GNU_LIBC_VERSION; lscpu; taskset -pc "$$";
+  echo "SILO_SIGNAL_TEST_CPUS=${SILO_SIGNAL_TEST_CPUS:-unset}"; } > "$evidence/environment.log"
 sha256sum Makefile preemption.h benchmarks/{request_driver.*,worker_context.*,signal_backend.*,bench.cc,dbtest.cc,tpcc_q2.h} \
   replication/tests/{signal_backend_test.cc,batched_notification_cases.h,batched_notifications_test.cc,starvation_cases.h,starvation_test.cc,tpcc_mixed_test.cc,validate_signal_backend.sh,test_i05_experiments.py} \
   replication/experiments/run.py replication/experiments/configs/queued-signal-*.json > "$evidence/source.sha256"
@@ -48,10 +50,21 @@ for build in wait cooperative; do
 done
 python3 -B -m unittest discover -s replication/tests -p test_i05_experiments.py -v > "$evidence/experiments.log" 2>&1
 objdump -d -C "$evidence/signal-optimized" | gzip > "$evidence/signal-disassembly.txt.gz"
-git apply replication/results/mac01-mac02/build-compatibility.diff
+patch=replication/results/mac01-mac02/build-compatibility.diff
+engine_options=(MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1)
+if grep -q '^BDB ?= 1$' Makefile && grep -q '^OPTFLAGS ?=' Makefile; then
+  engine_options+=(BDB=0 "OPTFLAGS=${SILO_OPTFLAGS:--O1 -funroll-loops -fno-omit-frame-pointer}")
+elif git apply --check "$patch"; then
+  git apply "$patch"
+elif git apply --reverse --check "$patch"; then
+  echo "Compatibility patch already applied"
+else
+  echo "Compatibility patch does not match this checkout" >&2
+  exit 1
+fi
 make -j1 -C third-party/lz4 library > "$evidence/build.log" 2>&1
-make -j1 MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1 masstree/config.h >> "$evidence/build.log" 2>&1
-make -j2 MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1 dbtest tpcc_mixed_test silo_context_test >> "$evidence/build.log" 2>&1
+make -j1 "${engine_options[@]}" masstree/config.h >> "$evidence/build.log" 2>&1
+make -j2 "${engine_options[@]}" dbtest tpcc_mixed_test silo_context_test >> "$evidence/build.log" 2>&1
 out=out-perf.masstree.contexts
 timeout -k 5s 120s "./$out/replication/tests/tpcc_mixed_test" signal > "$evidence/tpcc-signal.log" 2>&1
 timeout -k 5s 120s "./$out/replication/tests/tpcc_mixed_test" > "$evidence/tpcc-checkpoint.log" 2>&1
@@ -59,14 +72,14 @@ timeout -k 5s 120s "./$out/replication/tests/silo_context_test" > "$evidence/sil
 for threshold in 25 100; do
   python3 -B replication/experiments/run.py "replication/experiments/configs/queued-signal-$threshold.json" \
     --source "$PWD" --dbtest "$out/benchmarks/dbtest" --output "$evidence/pressure-$threshold" \
-    --build-info "Linux-signal backend in emulated Linux; GCC 11.4; WORKER_CONTEXTS=1; archived MAC-01 compatibility patch"
+    --build-info "$environment_label; WORKER_CONTEXTS=1; compiler and flags in environment.log and build.log"
   batches=("$evidence/pressure-$threshold"/*/batch.json)
   test "${#batches[@]}" = 1
   batch=${batches[0]%/batch.json}
   python3 -B replication/experiments/analyze.py --output "$evidence/analysis-$threshold" batch "$batch"
   python3 -B replication/experiments/report.py "$evidence/analysis-$threshold/analysis.json" --output "$evidence/report-$threshold" \
-    --label "Linux-signal backend in emulated Linux; local functional pressure; monotonic ns" --require-complete
+    --label "$environment_label; functional pressure; monotonic ns" --require-complete
 done
 sha256sum "$out"/benchmarks/dbtest "$out"/replication/tests/{tpcc_mixed_test,silo_context_test} \
   "$evidence"/{signal,batched_notifications,starvation}-{debug,optimized,ubsan} > "$evidence/artifacts.sha256"
-echo 'PASS MAC-09 Linux-signal backend in emulated Linux; MAC-07/MAC-08 signal repetitions'
+echo "PASS $environment_label; MAC-07/MAC-08 signal repetitions"

@@ -13,6 +13,8 @@ WORKER_CONTEXTS ?= 0
 USE_MALLOC_MODE ?= 1
 
 MYSQL ?= 1
+BDB ?= 1
+OPTFLAGS ?= -Werror -O2 -funroll-loops -fno-omit-frame-pointer
 MYSQL_SHARE_DIR ?= /x/stephentu/mysql-5.5.29/build/sql/share
 
 # Available modes
@@ -81,7 +83,7 @@ CXXFLAGS += -MD -Ithird-party/lz4 -DCONFIG_H=\"$(CONFIG_H)\"
 ifeq ($(DEBUG_S),1)
         CXXFLAGS += -fno-omit-frame-pointer -DDEBUG
 else
-        CXXFLAGS += -Werror -O2 -funroll-loops -fno-omit-frame-pointer
+        CXXFLAGS += $(OPTFLAGS)
 endif
 ifeq ($(CHECK_INVARIANTS_S),1)
 	CXXFLAGS += -DCHECK_INVARIANTS
@@ -155,10 +157,14 @@ OBJFILES := $(patsubst %.cc, $(O)/%.o, $(SRCFILES))
 MASSTREE_OBJFILES := $(patsubst masstree/%.cc, $(O)/%.o, $(MASSTREE_SRCFILES))
 
 BENCH_CXXFLAGS := $(CXXFLAGS)
-BENCH_LDFLAGS := $(LDFLAGS) -ldb_cxx -lz -lrt -lcrypt -laio -ldl -lssl -lcrypto
-
-BENCH_SRCFILES = benchmarks/bdb_wrapper.cc \
-	benchmarks/bench.cc \
+BENCH_LDFLAGS := $(LDFLAGS)
+ifeq ($(strip $(BDB)),1)
+BENCH_LDFLAGS += -ldb_cxx -lz -lrt -lcrypt -laio -ldl -lssl -lcrypto
+BENCH_SRCFILES = benchmarks/bdb_wrapper.cc
+else
+BENCH_CXXFLAGS += -DNO_BDB
+endif
+BENCH_SRCFILES += benchmarks/bench.cc \
 	benchmarks/request_driver.cc \
 	benchmarks/encstress.cc \
 	benchmarks/bid.cc \
@@ -219,6 +225,32 @@ $(O)/test: $(O)/test.o $(OBJFILES) $(MASSTREE_OBJFILES) third-party/lz4/liblz4.s
 	$(CXX) -o $(O)/test $^ $(LDFLAGS) $(LZ4LDFLAGS)
 
 ifeq ($(strip $(WORKER_CONTEXTS)),1)
+.PHONY: signal_window_overhead
+signal_window_overhead: $(O)/scrpt/signal_window_overhead
+
+$(O)/scrpt/signal_window_overhead.o: scrpt/signal_window_overhead.cc $(O)/buildstamp $(OBJDEP)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -DSILO_MEASURE_SIGNAL_TIMESTAMPS -c $< -o $@
+
+$(O)/scrpt/signal_backend_measure.o: benchmarks/signal_backend.cc $(O)/buildstamp $(OBJDEP)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -DSILO_MEASURE_SIGNAL_TIMESTAMPS -c $< -o $@
+
+$(O)/scrpt/signal_window_overhead: $(O)/scrpt/signal_window_overhead.o $(O)/scrpt/signal_backend_measure.o $(O)/benchmarks/worker_context.o
+	$(CXX) -o $@ $^ $(LDFLAGS)
+
+.PHONY: prompt_delivery
+prompt_delivery: $(O)/scrpt/prompt_delivery
+
+$(O)/scrpt/prompt_delivery: $(O)/scrpt/prompt_delivery.o
+	$(CXX) -o $@ $^ $(LDFLAGS)
+
+.PHONY: overhead_controls
+overhead_controls: $(O)/scrpt/overhead_controls
+
+$(O)/scrpt/overhead_controls: $(O)/scrpt/overhead_controls.o $(O)/benchmarks/worker_context.o $(O)/benchmarks/signal_backend.o
+	$(CXX) -o $@ $^ $(LDFLAGS)
+
 .PHONY: silo_context_test
 silo_context_test: $(O)/replication/tests/silo_context_test
 
@@ -283,12 +315,12 @@ ifeq ($(MASSTREE_S),1)
 UPDATE_MASSTREE := $(shell cd ./`git rev-parse --show-cdup` && cur=`git submodule status --cached masstree | head -c 41 | tail -c +2` && if test -z `cd masstree; git rev-list -n1 $$cur^..HEAD 2>/dev/null`; then (echo Updating masstree... 1>&2; cd masstree; git checkout -f master >/dev/null; git pull; cd ..; git submodule update masstree); fi)
 endif
 
-ifneq ($(strip $(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S)),$(strip $(DEP_MAIN_CONFIG)))
-DEP_MAIN_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp; echo "DEP_MAIN_CONFIG:=$(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S)" >$(O)/_main_config.d)
+ifneq ($(strip $(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S).$(OPTFLAGS)),$(strip $(DEP_MAIN_CONFIG)))
+DEP_MAIN_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp; echo "DEP_MAIN_CONFIG:=$(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S).$(OPTFLAGS)" >$(O)/_main_config.d)
 endif
 
-ifneq ($(strip $(MYSQL_S)),$(strip $(DEP_BENCH_CONFIG)))
-DEP_BENCH_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp.bench; echo "DEP_BENCH_CONFIG:=$(MYSQL_S)" >$(O)/_bench_config.d)
+ifneq ($(strip $(MYSQL_S).$(BDB)),$(strip $(DEP_BENCH_CONFIG)))
+DEP_BENCH_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp.bench; echo "DEP_BENCH_CONFIG:=$(MYSQL_S).$(BDB)" >$(O)/_bench_config.d)
 endif
 
 ifneq ($(strip $(MASSTREE_CONFIG)),$(strip $(DEP_MASSTREE_CONFIG)))

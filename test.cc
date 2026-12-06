@@ -3,6 +3,8 @@
 #include <unordered_map>
 #include <tuple>
 #include <set>
+#include <cerrno>
+#include <cstdlib>
 #include <unistd.h>
 
 #include "circbuf.h"
@@ -973,7 +975,17 @@ public:
 
     // initialize the numa allocator subsystem with the number of CPUs running
     // + reasonable size per core
-    ::allocator::Initialize(coreid::num_cpus_online(), size_t(128 * (1<<20)));
+    size_t arena_mb = 128;
+    if (const char *value = std::getenv("SILO_TEST_ARENA_MB")) {
+      char *end = nullptr;
+      errno = 0;
+      const unsigned long long parsed = std::strtoull(value, &end, 10);
+      ALWAYS_ASSERT(*value >= '0' && *value <= '9' && *end == '\0' &&
+                    !errno && parsed > 0 && parsed <= SIZE_MAX / (1 << 20));
+      arena_mb = static_cast<size_t>(parsed);
+    }
+    cerr << "test allocator MB per CPU: " << arena_mb << endl;
+    ::allocator::Initialize(coreid::num_cpus_online(), arena_mb * (1 << 20));
 #ifdef PROTO2_CAN_DISABLE_GC
     transaction_proto2_static::InitGC();
 #endif

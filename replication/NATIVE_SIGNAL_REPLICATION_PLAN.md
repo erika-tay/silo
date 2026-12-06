@@ -6,11 +6,41 @@ Project: reproduce the scheduling question from PreemptDB in Silo using the exis
 
 In this project conversation, say **“Complete step 1”**, then **“Complete step 2”**, and so on. For an AI starting without this conversation, use:
 
-> Read `replication/NATIVE_SIGNAL_REPLICATION_PLAN.md` and complete Step N. Follow its execution contract, inspect the existing code and saved project state, implement the work, validate it, and update the step record. Do not stop at proposing how to do it. Preserve unrelated local changes. Report actual results and any exact blocker.
+> Read `replication/NATIVE_SIGNAL_REPLICATION_PLAN.md` and work on Step N. Implement the requested changes and run the tests, benchmarks, and reruns, including long runs. Review the results, fix failures, and update the step record against its completion criteria. Preserve unrelated local changes.
 
 Replace N with a step number. Numbers below are permanent within version 2. A request to complete one step does not request execution of every later step. Prerequisite repairs needed to finish that step are in scope; record them.
 
 This is an execution specification, not a claim that the proposed helper tools already exist. Steps 1–15 create the local workflow and missing implementation. Steps 16–26 acquire/validate the native environment and collect measurements. Steps 27–35 turn that evidence into the final submission and retained project.
+
+## Implementation and testing
+
+The AI implements the work and runs the tests, benchmarks, validation,
+replays, and reruns, including long-running commands. It monitors execution,
+records the results, diagnoses failures, and fixes them. If a required host,
+credential, external action, or other prerequisite is unavailable, record
+the exact blocker and continue independent work.
+
+| Steps | Implementation work | What the AI runs or reviews |
+| --- | --- | --- |
+| 1–3 | Inventory the checkout, record the agreed scope, and scaffold the report. | Review the inventory, requirements, and scope against available checkout and course materials. |
+| 4–9 | Prepare the build, thread placement, signal counters, overhead probes, and run-acceptance checks. | Exercise the debug, optimized, and sanitizer cases. Check observed CPU placement and signal counters. Confirm the acceptance tool rejects the deliberately invalid fixtures specified in Step 9. |
+| 10–15 | Connect configuration generation, resumable execution, analysis, plotting, and packaging. | Run the small three-policy batch, interrupt and resume the runner, and replay the package. Check that each expected run is counted once and that regenerated tables agree with their inputs. |
+| 16–20 | Prepare host inventory, source staging, build identification, and native validation commands. | On bare-metal x86 Linux, record topology and the candidate binary hash, then run the Step 20 matrix. Resolve required failures before collecting performance data. |
+| 21–26 | Prepare matched pilot configurations, freeze the study design after the pilot, and generate collection commands. | Run pilots, then the first frozen Wait/Cooperative/Linux-signal triplet. Check matching inputs and run health before collecting the remaining triplets, boundary comparison, and overhead samples. |
+| 27–35 | Analyze accepted evidence, produce figures and course deliverables, and prepare replay and retention instructions. | Review exclusions and claims against raw runs, execute the independent package replay, and follow the submission conditions in Step 34. |
+
+For each run, record the working directory, prerequisites, commands, exit
+statuses, output or log paths, host and source revision in
+`replication/final/steps/NN.md`. Also record binary and config identifiers
+for benchmark runs. Preserve failure evidence and apply the numbered step's
+completion criteria to the observed results.
+
+For every future manual command handoff, place a runnable script in the
+repository-root `scrpt/` directory. The script captures
+standard output and standard error in `res.txt`. Include each command's exit
+status in that file and preserve failures through the script's exit status.
+State the working directory and whether a subsequent run overwrites or appends
+to the file. The user can return `res.txt` for review.
 
 ## Execution contract for every step
 
@@ -19,9 +49,9 @@ The AI executing any step must:
 1. Read this contract, the named step, applicable repository instructions, `replication/final/STATE.json`, and its prerequisite records. If state is absent, bootstrap the records described in Step 1 before continuing. Inspect actual source rather than assuming old status documents describe the current implementation.
 2. Read the inputs named by the step; locate definitions with `rg`/`rg --files`. Resolve routine engineering choices autonomously and document them. Reuse completed work after checking its hashes and relevance; do not duplicate valid measurements.
 3. Do the implementation or analysis requested. A design note alone does not finish an implementation task. Do not claim execution on a machine that was not accessible. Local/VM tests can validate development behavior but never satisfy a native measurement task.
-4. Run checks appropriate to the change, save their commands, exit codes and outputs, and fix relevant failures. Do not invent successful checks, data, credentials, team information, or rubric requirements. Preserve failed attempts.
+4. Run the checks appropriate to the change, including long tests and benchmarks. Record observed results, preserve failed attempts, and fix relevant failures.
 5. Update `replication/final/steps/NN.md` and `replication/final/STATE.json` atomically. Record inputs, changed files, actual commands, results, artifact locations/hashes, limitations, status, and the next executable step. Distinguish code implemented, locally tested, and natively validated.
-6. Mark a step `complete` only when its completion criteria are met. Otherwise use `blocked` with the exact missing input/access, completed preparatory work, and a concrete unblock instruction. Ask only for unavailable information or authorization; continue independent authorized preparation where useful.
+6. Mark a step `complete` only when its completion criteria are met. Use `in_progress` while execution or review remains. Use `blocked` for a missing prerequisite such as native-host access, and record what would unblock it. Continue independent authorized preparation where useful.
 7. End with a concise report of what changed, checks actually run, completion/blocker, and the next step. Link the important created files.
 
 Status values: `pending`, `in_progress`, `blocked`, `complete`, `not_applicable`. A conditional requirement is `not_applicable` only with evidence that it does not apply. Initial steps may record unknown administrative requirements; those unknowns block final compliance/submission, not independent coding.
@@ -40,13 +70,13 @@ All paths below are relative to the repository root. Preserve historical `replic
 | `replication/final/study.json` | Frozen study design, seeds, policy orders, load, statistical rules and source/binary/config hashes |
 | `replication/final/configs/` | Generated executable pilot/main/control configurations |
 | `replication/final/project_final.tex`, `ref.bib` | Editable final report and verified references |
-| `replication/final/tools/` | New native workflow, verification, analysis, plotting and packaging helpers |
+| `scrpt/` | New runnable workflow, verification, analysis, plotting and packaging scripts |
 | `replication/final/generated/` | Reproducible tables/figures and metric-to-evidence index |
 | `output/final/` | Compiled report, any required presentation/demo, submission package and checksum manifest |
 
 These paths are **proposed outputs** until their creating steps run. Initialize schema versions and use paths resolved from the repository root, not the shell's current directory. Resolve remote paths explicitly. Save durable state so a new chat/session does not depend on shell variables from an earlier task.
 
-For readability, step bodies use these path shorthands: `tools/`, `steps/`, `configs/`, and `generated/` mean the corresponding directories inside `replication/final/`; `docs/`, `experiments/`, `tests/`, `midpoint/`, and `pace-baseline/` mean the corresponding directories inside `replication/`. Unqualified final-project filenames such as `scope.md`, `build.json`, `preregistration.md`, and `completion.md` belong inside `replication/final/`, unless a different location is explicitly given. `benchmarks/`, `Makefile`, and `config.mk` refer to the repository root. Expand these shorthands before opening or writing files.
+For readability, step bodies use these path shorthands: `tools/` means the repository-root `scrpt/` directory; `steps/`, `configs/`, and `generated/` mean the corresponding directories inside `replication/final/`; `docs/`, `experiments/`, `tests/`, `midpoint/`, and `pace-baseline/` mean the corresponding directories inside `replication/`. Unqualified final-project filenames such as `scope.md`, `build.json`, `preregistration.md`, and `completion.md` belong inside `replication/final/`, unless a different location is explicitly given. `benchmarks/`, `Makefile`, and `config.mk` refer to the repository root. Expand these shorthands before opening or writing files.
 
 ### Scientific rules that apply throughout
 
@@ -144,7 +174,7 @@ For readability, step bodies use these path shorthands: `tools/`, `steps/`, `con
 
 **Do:**
 
-1. Implement `tools/build_native.sh` and `tools/validate_native.sh` with help/usage, explicit source/output paths, Linux/x86-64 checks, logged commands/exit status, timeouts, source/binary hashes and effective environment/build metadata. Validation must run in an isolated build copy.
+1. Implement `scrpt/build_native.sh` and `scrpt/validate_native.sh` with help/usage, explicit source/output paths, Linux/x86-64 checks, logged commands/exit status, timeouts, source/binary hashes and effective environment/build metadata. Validation must run in an isolated build copy.
 2. Initialize/check pinned Masstree and build bundled LZ4 serially before engine targets. Build `dbtest`, `tpcc_mixed_test`, `silo_context_test`, and the upstream suite as appropriate, using `MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1` and an explicit build mode.
 3. Inspect compatibility changes before applying them; avoid double application. Preserve flags and patches. Parameterize actual environment labels so native evidence never says “emulated Linux.” Keep all historical evidence/scripts intact.
 4. Preserve the existing debug/optimized/UBSan state tests, 20 optimized repeats, checkpoint regressions, driver tests, batching/starvation/cleanup probes, and tool tests. Check fixed fixture assumptions before reusing the old record verifier.
@@ -218,7 +248,7 @@ For readability, step bodies use these path shorthands: `tools/`, `steps/`, `con
 
 **Read:** `experiments/{analyze.py,report.py}`, `tests/check_cooperative_batch.py`, `tests/verify_signal_records.py`, and Steps 5–8 outputs.
 
-**Do:** create `tools/verify_study.py` with a documented CLI and machine-readable findings. Check:
+**Do:** create `scrpt/verify_study.py` with a documented CLI and machine-readable findings. Check:
 
 - successful exit; expected run/config/binary/host identity; actual native provenance; effective thread/NUMA placement;
 - unique logical records, legal timestamps/outcomes, attempts/aborts, exact terminal accounting, warm-up/measurement/drain separation and outstanding cutoff work;

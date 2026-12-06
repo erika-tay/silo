@@ -12,11 +12,14 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/sysinfo.h>
+#include <sched.h>
 
 #include "../allocator.h"
 #include "../stats_server.h"
 #include "bench.h"
+#ifndef NO_BDB
 #include "bdb_wrapper.h"
+#endif
 #include "ndb_wrapper.h"
 #include "ndb_wrapper_impl.h"
 #include "kvdb_wrapper.h"
@@ -30,7 +33,8 @@ using namespace util;
 
 enum {
   QUEUED_RUN = 1000, QUEUED_BATCH, QUEUED_INTERVAL, QUEUED_GLOBAL, QUEUED_WORKER,
-  QUEUED_SEED, QUEUED_WARMUP, QUEUED_DRAIN, QUEUED_MIXED, QUEUED_POLICY, QUEUED_YIELD_INTERVAL, QUEUED_STARVATION
+  QUEUED_SEED, QUEUED_WARMUP, QUEUED_DRAIN, QUEUED_MIXED, QUEUED_POLICY, QUEUED_YIELD_INTERVAL, QUEUED_STARVATION,
+  QUEUED_WORKER_CPUS, QUEUED_PRODUCER_CPU
 };
 
 static uint64_t
@@ -142,6 +146,8 @@ main(int argc, char **argv)
       {"queued-policy"             , required_argument , 0                          , QUEUED_POLICY},
       {"queued-yield-interval"     , required_argument , 0                          , QUEUED_YIELD_INTERVAL},
       {"queued-starvation-threshold", required_argument, 0, QUEUED_STARVATION},
+      {"queued-worker-cpus", required_argument, 0, QUEUED_WORKER_CPUS},
+      {"queued-producer-cpu", required_argument, 0, QUEUED_PRODUCER_CPU},
       {0, 0, 0, 0}
     };
     int option_index = 0;
@@ -149,7 +155,7 @@ main(int argc, char **argv)
     if (c == -1)
       break;
 
-    if (c > QUEUED_RUN && c <= QUEUED_STARVATION)
+    if (c > QUEUED_RUN && c <= QUEUED_PRODUCER_CPU)
       saw_queue_setting = true;
     switch (c) {
     case QUEUED_RUN:
@@ -158,6 +164,22 @@ main(int argc, char **argv)
         cerr << "[ERROR] --queued requires a nonempty TSV-safe run ID" << endl;
         return 1;
       }
+      break;
+
+    case QUEUED_WORKER_CPUS: {
+      string cpus = optarg;
+      size_t start = 0;
+      do {
+        const size_t end = cpus.find(',', start);
+        const string cpu = cpus.substr(start, end - start);
+        queued_worker_cpus.push_back(queued_number(cpu.c_str(), "queued-worker-cpus", 0, CPU_SETSIZE - 1));
+        if (end == string::npos) break;
+        start = end + 1;
+      } while (true);
+      break;
+    }
+    case QUEUED_PRODUCER_CPU:
+      queued_producer_cpu = queued_number(optarg, "queued-producer-cpu", 0, CPU_SETSIZE - 1);
       break;
 
     case QUEUED_BATCH:
@@ -295,6 +317,26 @@ main(int argc, char **argv)
     return 1;
   }
   if (!queued_run_id.empty()) {
+    if (!queued_worker_cpus.empty() || queued_producer_cpu >= 0) {
+      cpu_set_t allowed;
+      if (queued_worker_cpus.size() != nthreads || queued_producer_cpu < 0 || pin_cpus ||
+          sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        cerr << "[ERROR] explicit placement requires one CPU per worker, a producer CPU, and no --pin-cpus" << endl;
+        return 1;
+      }
+      set<int> used;
+      used.insert(queued_producer_cpu);
+      if (!CPU_ISSET(queued_producer_cpu, &allowed)) {
+        cerr << "[ERROR] producer CPU is outside the allowed affinity mask" << endl;
+        return 1;
+      }
+      for (int cpu : queued_worker_cpus) {
+        if (!CPU_ISSET(cpu, &allowed) || !used.insert(cpu).second) {
+          cerr << "[ERROR] worker CPUs must be distinct and inside the allowed affinity mask" << endl;
+          return 1;
+        }
+      }
+    }
     if (saw_starvation && !queued_mixed) {
       cerr << "[ERROR] starvation threshold requires --queued-mixed" << endl;
       return 1;
@@ -422,12 +464,15 @@ main(int argc, char **argv)
   }
 #endif
 
+#ifndef NO_BDB
   if (db_type == "bdb") {
     const string cmd = "rm -rf " + basedir + "/db/*";
     // XXX(stephentu): laziness
     int ret UNUSED = system(cmd.c_str());
     db = new bdb_wrapper("db", bench_type + ".db");
-  } else if (db_type == "ndb-proto1") {
+  } else
+#endif
+  if (db_type == "ndb-proto1") {
     // XXX: hacky simulation of proto1
     db = new ndb_wrapper<transaction_proto2>(
         logfiles, assignments, !nofsync, do_compress, fake_writes);

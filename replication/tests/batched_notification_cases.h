@@ -147,6 +147,8 @@ inline void transition_case(queued::ServiceTransition target, unsigned mode,
   BATCH_CHECK(publications == 2 && stats.publication_passes == 2 && stats.admitted_high == 4);
   BATCH_CHECK(stats.deliveries == transport.deliveries + (signal_backend() ? publications : 0) && stats.deferrals == 2);
   BATCH_CHECK(!signal_backend() || stats.signal_captures > 0);
+  BATCH_CHECK(!signal_backend() ||
+              stats.signal_captures + stats.voluntary_fallbacks == stats.switches);
   BATCH_CHECK(stats.spurious_checks >= 1 && stats.queue_fallbacks >= 1 && !stats.pending_hint);
   BATCH_CHECK(stats.switches == switches && stats.high_entries == switches &&
               stats.empty_checks == switches && stats.low_resumes == switches);

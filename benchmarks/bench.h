@@ -38,6 +38,8 @@ extern uint64_t ops_per_worker;
 extern int run_mode;
 extern int enable_parallel_loading;
 extern int pin_cpus;
+extern std::vector<int> queued_worker_cpus;
+extern int queued_producer_cpu;
 extern int slow_exit;
 extern int retry_aborted_transaction;
 extern int no_reset_counters;

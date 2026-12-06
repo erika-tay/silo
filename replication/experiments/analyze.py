@@ -211,9 +211,9 @@ def analyze_run(manifest, stdout, stderr, archived_success=False):
     run.update(stock=None, queued=None, issues=[])
     state = manifest.get("state")
     status = "incomplete"
-    if state in ("timed_out", "launch_failed", "interrupted") or manifest.get("exit_status") not in (None, 0):
+    if state in ("timed_out", "launch_failed", "interrupted", "invalid_placement") or manifest.get("exit_status") not in (None, 0):
         status = "failed"
-    elif manifest.get("exit_status") == 0 or archived_success:
+    elif (state == "finished" and manifest.get("exit_status") == 0) or archived_success:
         status = "complete"
     elif state == "archived":
         status = "unverified"

@@ -40,6 +40,7 @@ struct NotificationStats {
   uint64_t deliveries = 0;
   uint64_t hints_consumed = 0;
   uint64_t queue_fallbacks = 0;
+  uint64_t voluntary_fallbacks = 0;
   uint64_t spurious_checks = 0;
   uint64_t deferrals = 0;
   uint64_t switches = 0;

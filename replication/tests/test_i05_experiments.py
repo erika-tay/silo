@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 REPLICATION = Path(__file__).resolve().parents[1]
@@ -20,6 +21,20 @@ import run
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_invalid_placement_is_failed_with_zero_exit_status(self):
+        manifest = {"format": "queued", "state": "invalid_placement", "exit_status": 0,
+                    "run_id": "fixture", "phases_s": {"measurement": 1}}
+        result = analyze.analyze_run(manifest, FIXTURES / "queued.tsv", FIXTURES / "queued.err")
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["status"], "failed")
+
+    def test_running_manifest_is_not_complete(self):
+        manifest = {"format": "queued", "state": "running", "exit_status": 0,
+                    "run_id": "fixture", "phases_s": {"measurement": 1}}
+        result = analyze.analyze_run(manifest, FIXTURES / "queued.tsv", FIXTURES / "queued.err")
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["status"], "incomplete")
+
     def test_stock_columns_and_units(self):
         stock = analyze.parse_stock((FIXTURES / "stock.stdout").read_text(), "runtime: 1.003 sec\n")
         self.assertEqual(list(stock.values()), [100, 90, 0.0125, 0.003, 4.5, 12.5, 1.003])
@@ -139,6 +154,54 @@ class ReportTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_placement_evidence_requires_matching_endpoints(self):
+        manifest = {"cpu_placement": {"requested_worker_cpu_ids": [3],
+                                      "requested_sender_cpu_id": 1,
+                                      "worker_cpu_ids": None, "sender_cpu_id": None}}
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "stderr.log"
+            log.write_text(
+                "placement role=producer worker=0 tid=10 requested=1 effective=1 observed=1 phase=start\n"
+                "placement role=worker worker=0 tid=11 requested=3 effective=3 observed=3 phase=start\n"
+                "placement role=worker worker=0 tid=11 requested=3 effective=3 observed=3 phase=end\n"
+                "placement role=producer worker=0 tid=10 requested=1 effective=1 observed=1 phase=end\n")
+            self.assertTrue(run.record_placement(manifest, log))
+            self.assertEqual(manifest["cpu_placement"]["worker_cpu_ids"], [3])
+            log.write_text(log.read_text().replace("tid=11 requested=3 effective=3 observed=3 phase=end",
+                                                   "tid=12 requested=3 effective=3 observed=3 phase=end"))
+            self.assertFalse(run.record_placement(manifest, log))
+
+    def test_numa_binding_requires_tool_and_is_passed_to_command(self):
+        config = json.loads((EXPERIMENTS / "configs" / "queued-tpcc-smoke.json").read_text())
+        variant = config["variants"][0]
+        variant["numa_node"] = 1
+        with patch.object(run.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "numactl"):
+                run.validate(config, [1, 2, 3])
+        with patch.object(run.shutil, "which", return_value="/usr/bin/numactl"):
+            run.validate(config, [1, 2, 3])
+        planned = run.plan_run(config, variant, 1, 1, Path("/tmp/batch"),
+                               Path("/tmp/dbtest"), [1, 2, 3])
+        self.assertEqual(planned["command"][:3], ["numactl", "--membind", "1"])
+        self.assertEqual(planned["cpu_placement"]["requested_memory_node"], 1)
+
+    def test_explicit_worker_and_producer_placement(self):
+        config = json.loads((EXPERIMENTS / "configs" / "queued-tpcc-smoke.json").read_text())
+        variant = config["variants"][0]
+        variant.update(worker_cpus=[3], producer_cpu=1, cpus=[1, 3])
+        run.validate(config, [1, 2, 3])
+        planned = run.plan_run(config, variant, 1, 1, Path("/tmp/batch"),
+                               Path("/tmp/dbtest"), [1, 2, 3])
+        self.assertIn("--queued-worker-cpus", planned["command"])
+        self.assertEqual(planned["cpu_placement"]["requested_worker_cpu_ids"], [3])
+        self.assertIsNone(planned["cpu_placement"]["worker_cpu_ids"])
+        variant["producer_cpu"] = 3
+        with self.assertRaises(ValueError):
+            run.validate(config, [1, 2, 3])
+        variant["producer_cpu"] = 2
+        with self.assertRaises(ValueError):
+            run.validate(config, [1, 2, 3])
+
     def test_matrix_continues_after_failure_and_retains_outputs(self):
         config = json.loads((EXPERIMENTS / "configs" / "stock-tpcc-2wh.json").read_text())
         config.update(repeats=2, timeout_s=10)

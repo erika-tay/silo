@@ -4,12 +4,14 @@
 #include <stdexcept>
 #include <vector>
 #include <utility>
+#include <atomic>
 #include <string>
 
 #include <stdlib.h>
 #include <sched.h>
 #include <unistd.h>
 #include <sys/sysinfo.h>
+#include <sys/syscall.h>
 
 #include "bench.h"
 
@@ -41,6 +43,32 @@ uint64_t ops_per_worker = 0;
 int run_mode = RUNMODE_TIME;
 int enable_parallel_loading = false;
 int pin_cpus = 0;
+vector<int> queued_worker_cpus;
+int queued_producer_cpu = -1;
+static atomic<bool> placement_failed(false);
+
+static bool
+place_queued_thread(const char *role, size_t worker, int cpu, const char *phase)
+{
+  cpu_set_t mask;
+  CPU_ZERO(&mask);
+  CPU_SET(cpu, &mask);
+  if ((string(phase) == "start" && sched_setaffinity(0, sizeof(mask), &mask) != 0) ||
+      sched_getaffinity(0, sizeof(mask), &mask) != 0 ||
+      CPU_COUNT(&mask) != 1 || !CPU_ISSET(cpu, &mask)) {
+    fprintf(stderr, "placement error role=%s worker=%zu cpu=%d phase=%s\n", role, worker, cpu, phase);
+    return false;
+  }
+  const int observed_cpu = sched_getcpu();
+  if (observed_cpu != cpu) {
+    fprintf(stderr, "placement error role=%s worker=%zu cpu=%d observed=%d phase=%s\n",
+            role, worker, cpu, observed_cpu, phase);
+    return false;
+  }
+  fprintf(stderr, "placement role=%s worker=%zu tid=%ld requested=%d effective=%d observed=%d phase=%s\n",
+          role, worker, syscall(SYS_gettid), cpu, cpu, observed_cpu, phase);
+  return true;
+}
 int slow_exit = 0;
 int retry_aborted_transaction = 0;
 int no_reset_counters = 0;
@@ -121,11 +149,16 @@ bench_worker::run()
     scoped_rcu_region r; // register this thread in rcu region
   }
   on_run_setup();
+  if (measured_driver && !queued_worker_cpus.empty() &&
+      !place_queued_thread("worker", queue_worker, queued_worker_cpus[queue_worker], "start"))
+    placement_failed.store(true);
   scoped_db_thread_ctx ctx(db, false);
   const workload_desc_vec workload = get_workload();
   txn_counts.resize(workload.size());
   barrier_a->count_down();
   barrier_b->wait_for();
+  if (measured_driver && placement_failed.load())
+    return;
   if (measured_driver) {
     std::unique_ptr<bench_txn_context> low;
     if (queued_config.policy != queued::Policy::wait)
@@ -143,6 +176,9 @@ bench_worker::run()
     if (warmup_driver)
       run_phase(*warmup_driver);
     run_phase(*measured_driver);
+    if (!queued_worker_cpus.empty() &&
+        !place_queued_thread("worker", queue_worker, queued_worker_cpus[queue_worker], "end"))
+      placement_failed.store(true);
     return;
   }
   while (running && (run_mode != RUNMODE_OPS || ntxn_commits < ops_per_worker)) {
@@ -266,8 +302,16 @@ bench_runner::run()
       workers[i]->measured_driver = &measured;
       workers[i]->start();
     }
+    if (queued_producer_cpu >= 0 &&
+        !place_queued_thread("producer", 0, queued_producer_cpu, "start"))
+      placement_failed.store(true);
     barrier_a.wait_for();
     barrier_b.count_down();
+    if (placement_failed.load()) {
+      for (auto *worker : workers)
+        worker->join();
+      throw std::runtime_error("queued CPU placement failed");
+    }
     if (queued_warmup_seconds) {
       warmup.produce(queued_warmup_seconds * queued::second, drain);
       warmup.wait_for_drain();
@@ -277,6 +321,9 @@ bench_runner::run()
     measured.produce(duration, drain, warmup.generated(), warmup.high_generated());
     for (auto *worker : workers)
       worker->join();
+    if (queued_producer_cpu >= 0 &&
+        !place_queued_thread("producer", 0, queued_producer_cpu, "end"))
+      placement_failed.store(true);
     db->do_txn_finish();
     queued::write_header(cout);
     if (queued_warmup_seconds)
@@ -286,7 +333,7 @@ bench_runner::run()
     cout.flush();
     delete_pointers(workers);
     delete_pointers(loaders);
-    if (warmup.failed() || measured.failed() || !cout)
+    if (placement_failed.load() || warmup.failed() || measured.failed() || !cout)
       throw std::runtime_error("queued benchmark failed or exceeded its drain deadline");
     return;
   }

@@ -1,0 +1,838 @@
+diff --git a/Makefile b/Makefile
+index 3bfb4e3..c7b0939 100644
+--- a/Makefile
++++ b/Makefile
+@@ -13,6 +13,8 @@ WORKER_CONTEXTS ?= 0
+ USE_MALLOC_MODE ?= 1
+ 
+ MYSQL ?= 1
++BDB ?= 1
++OPTFLAGS ?= -Werror -O2 -funroll-loops -fno-omit-frame-pointer
+ MYSQL_SHARE_DIR ?= /x/stephentu/mysql-5.5.29/build/sql/share
+ 
+ # Available modes
+@@ -81,7 +83,7 @@ CXXFLAGS += -MD -Ithird-party/lz4 -DCONFIG_H=\"$(CONFIG_H)\"
+ ifeq ($(DEBUG_S),1)
+         CXXFLAGS += -fno-omit-frame-pointer -DDEBUG
+ else
+-        CXXFLAGS += -Werror -O2 -funroll-loops -fno-omit-frame-pointer
++        CXXFLAGS += $(OPTFLAGS)
+ endif
+ ifeq ($(CHECK_INVARIANTS_S),1)
+ 	CXXFLAGS += -DCHECK_INVARIANTS
+@@ -155,10 +157,14 @@ OBJFILES := $(patsubst %.cc, $(O)/%.o, $(SRCFILES))
+ MASSTREE_OBJFILES := $(patsubst masstree/%.cc, $(O)/%.o, $(MASSTREE_SRCFILES))
+ 
+ BENCH_CXXFLAGS := $(CXXFLAGS)
+-BENCH_LDFLAGS := $(LDFLAGS) -ldb_cxx -lz -lrt -lcrypt -laio -ldl -lssl -lcrypto
+-
+-BENCH_SRCFILES = benchmarks/bdb_wrapper.cc \
+-	benchmarks/bench.cc \
++BENCH_LDFLAGS := $(LDFLAGS)
++ifeq ($(strip $(BDB)),1)
++BENCH_LDFLAGS += -ldb_cxx -lz -lrt -lcrypt -laio -ldl -lssl -lcrypto
++BENCH_SRCFILES = benchmarks/bdb_wrapper.cc
++else
++BENCH_CXXFLAGS += -DNO_BDB
++endif
++BENCH_SRCFILES += benchmarks/bench.cc \
+ 	benchmarks/request_driver.cc \
+ 	benchmarks/encstress.cc \
+ 	benchmarks/bid.cc \
+@@ -283,12 +289,12 @@ ifeq ($(MASSTREE_S),1)
+ UPDATE_MASSTREE := $(shell cd ./`git rev-parse --show-cdup` && cur=`git submodule status --cached masstree | head -c 41 | tail -c +2` && if test -z `cd masstree; git rev-list -n1 $$cur^..HEAD 2>/dev/null`; then (echo Updating masstree... 1>&2; cd masstree; git checkout -f master >/dev/null; git pull; cd ..; git submodule update masstree); fi)
+ endif
+ 
+-ifneq ($(strip $(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S)),$(strip $(DEP_MAIN_CONFIG)))
+-DEP_MAIN_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp; echo "DEP_MAIN_CONFIG:=$(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S)" >$(O)/_main_config.d)
++ifneq ($(strip $(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S).$(OPTFLAGS)),$(strip $(DEP_MAIN_CONFIG)))
++DEP_MAIN_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp; echo "DEP_MAIN_CONFIG:=$(DEBUG_S).$(CHECK_INVARIANTS_S).$(EVENT_COUNTERS_S).$(OPTFLAGS)" >$(O)/_main_config.d)
+ endif
+ 
+-ifneq ($(strip $(MYSQL_S)),$(strip $(DEP_BENCH_CONFIG)))
+-DEP_BENCH_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp.bench; echo "DEP_BENCH_CONFIG:=$(MYSQL_S)" >$(O)/_bench_config.d)
++ifneq ($(strip $(MYSQL_S).$(BDB)),$(strip $(DEP_BENCH_CONFIG)))
++DEP_BENCH_CONFIG := $(shell mkdir -p $(O); echo >$(O)/buildstamp.bench; echo "DEP_BENCH_CONFIG:=$(MYSQL_S).$(BDB)" >$(O)/_bench_config.d)
+ endif
+ 
+ ifneq ($(strip $(MASSTREE_CONFIG)),$(strip $(DEP_MASSTREE_CONFIG)))
+diff --git a/benchmarks/bench.cc b/benchmarks/bench.cc
+index 4ad4e08..19f5707 100644
+--- a/benchmarks/bench.cc
++++ b/benchmarks/bench.cc
+@@ -4,12 +4,14 @@
+ #include <stdexcept>
+ #include <vector>
+ #include <utility>
++#include <atomic>
+ #include <string>
+ 
+ #include <stdlib.h>
+ #include <sched.h>
+ #include <unistd.h>
+ #include <sys/sysinfo.h>
++#include <sys/syscall.h>
+ 
+ #include "bench.h"
+ 
+@@ -41,6 +43,32 @@ uint64_t ops_per_worker = 0;
+ int run_mode = RUNMODE_TIME;
+ int enable_parallel_loading = false;
+ int pin_cpus = 0;
++vector<int> queued_worker_cpus;
++int queued_producer_cpu = -1;
++static atomic<bool> placement_failed(false);
++
++static bool
++place_queued_thread(const char *role, size_t worker, int cpu, const char *phase)
++{
++  cpu_set_t mask;
++  CPU_ZERO(&mask);
++  CPU_SET(cpu, &mask);
++  if ((string(phase) == "start" && sched_setaffinity(0, sizeof(mask), &mask) != 0) ||
++      sched_getaffinity(0, sizeof(mask), &mask) != 0 ||
++      CPU_COUNT(&mask) != 1 || !CPU_ISSET(cpu, &mask)) {
++    fprintf(stderr, "placement error role=%s worker=%zu cpu=%d phase=%s\n", role, worker, cpu, phase);
++    return false;
++  }
++  const int observed_cpu = sched_getcpu();
++  if (observed_cpu != cpu) {
++    fprintf(stderr, "placement error role=%s worker=%zu cpu=%d observed=%d phase=%s\n",
++            role, worker, cpu, observed_cpu, phase);
++    return false;
++  }
++  fprintf(stderr, "placement role=%s worker=%zu tid=%ld requested=%d effective=%d observed=%d phase=%s\n",
++          role, worker, syscall(SYS_gettid), cpu, cpu, observed_cpu, phase);
++  return true;
++}
+ int slow_exit = 0;
+ int retry_aborted_transaction = 0;
+ int no_reset_counters = 0;
+@@ -121,11 +149,16 @@ bench_worker::run()
+     scoped_rcu_region r; // register this thread in rcu region
+   }
+   on_run_setup();
++  if (measured_driver && !queued_worker_cpus.empty() &&
++      !place_queued_thread("worker", queue_worker, queued_worker_cpus[queue_worker], "start"))
++    placement_failed.store(true);
+   scoped_db_thread_ctx ctx(db, false);
+   const workload_desc_vec workload = get_workload();
+   txn_counts.resize(workload.size());
+   barrier_a->count_down();
+   barrier_b->wait_for();
++  if (measured_driver && placement_failed.load())
++    return;
+   if (measured_driver) {
+     std::unique_ptr<bench_txn_context> low;
+     if (queued_config.policy != queued::Policy::wait)
+@@ -143,6 +176,9 @@ bench_worker::run()
+     if (warmup_driver)
+       run_phase(*warmup_driver);
+     run_phase(*measured_driver);
++    if (!queued_worker_cpus.empty() &&
++        !place_queued_thread("worker", queue_worker, queued_worker_cpus[queue_worker], "end"))
++      placement_failed.store(true);
+     return;
+   }
+   while (running && (run_mode != RUNMODE_OPS || ntxn_commits < ops_per_worker)) {
+@@ -266,8 +302,16 @@ bench_runner::run()
+       workers[i]->measured_driver = &measured;
+       workers[i]->start();
+     }
++    if (queued_producer_cpu >= 0 &&
++        !place_queued_thread("producer", 0, queued_producer_cpu, "start"))
++      placement_failed.store(true);
+     barrier_a.wait_for();
+     barrier_b.count_down();
++    if (placement_failed.load()) {
++      for (auto *worker : workers)
++        worker->join();
++      throw std::runtime_error("queued CPU placement failed");
++    }
+     if (queued_warmup_seconds) {
+       warmup.produce(queued_warmup_seconds * queued::second, drain);
+       warmup.wait_for_drain();
+@@ -277,6 +321,9 @@ bench_runner::run()
+     measured.produce(duration, drain, warmup.generated(), warmup.high_generated());
+     for (auto *worker : workers)
+       worker->join();
++    if (queued_producer_cpu >= 0 &&
++        !place_queued_thread("producer", 0, queued_producer_cpu, "end"))
++      placement_failed.store(true);
+     db->do_txn_finish();
+     queued::write_header(cout);
+     if (queued_warmup_seconds)
+@@ -286,7 +333,7 @@ bench_runner::run()
+     cout.flush();
+     delete_pointers(workers);
+     delete_pointers(loaders);
+-    if (warmup.failed() || measured.failed() || !cout)
++    if (placement_failed.load() || warmup.failed() || measured.failed() || !cout)
+       throw std::runtime_error("queued benchmark failed or exceeded its drain deadline");
+     return;
+   }
+diff --git a/benchmarks/bench.h b/benchmarks/bench.h
+index 09334f7..88e9699 100644
+--- a/benchmarks/bench.h
++++ b/benchmarks/bench.h
+@@ -38,6 +38,8 @@ extern uint64_t ops_per_worker;
+ extern int run_mode;
+ extern int enable_parallel_loading;
+ extern int pin_cpus;
++extern std::vector<int> queued_worker_cpus;
++extern int queued_producer_cpu;
+ extern int slow_exit;
+ extern int retry_aborted_transaction;
+ extern int no_reset_counters;
+diff --git a/benchmarks/dbtest.cc b/benchmarks/dbtest.cc
+index 9fead5f..90c40a8 100644
+--- a/benchmarks/dbtest.cc
++++ b/benchmarks/dbtest.cc
+@@ -12,11 +12,14 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <sys/sysinfo.h>
++#include <sched.h>
+ 
+ #include "../allocator.h"
+ #include "../stats_server.h"
+ #include "bench.h"
++#ifndef NO_BDB
+ #include "bdb_wrapper.h"
++#endif
+ #include "ndb_wrapper.h"
+ #include "ndb_wrapper_impl.h"
+ #include "kvdb_wrapper.h"
+@@ -30,7 +33,8 @@ using namespace util;
+ 
+ enum {
+   QUEUED_RUN = 1000, QUEUED_BATCH, QUEUED_INTERVAL, QUEUED_GLOBAL, QUEUED_WORKER,
+-  QUEUED_SEED, QUEUED_WARMUP, QUEUED_DRAIN, QUEUED_MIXED, QUEUED_POLICY, QUEUED_YIELD_INTERVAL, QUEUED_STARVATION
++  QUEUED_SEED, QUEUED_WARMUP, QUEUED_DRAIN, QUEUED_MIXED, QUEUED_POLICY, QUEUED_YIELD_INTERVAL, QUEUED_STARVATION,
++  QUEUED_WORKER_CPUS, QUEUED_PRODUCER_CPU
+ };
+ 
+ static uint64_t
+@@ -142,6 +146,8 @@ main(int argc, char **argv)
+       {"queued-policy"             , required_argument , 0                          , QUEUED_POLICY},
+       {"queued-yield-interval"     , required_argument , 0                          , QUEUED_YIELD_INTERVAL},
+       {"queued-starvation-threshold", required_argument, 0, QUEUED_STARVATION},
++      {"queued-worker-cpus", required_argument, 0, QUEUED_WORKER_CPUS},
++      {"queued-producer-cpu", required_argument, 0, QUEUED_PRODUCER_CPU},
+       {0, 0, 0, 0}
+     };
+     int option_index = 0;
+@@ -149,7 +155,7 @@ main(int argc, char **argv)
+     if (c == -1)
+       break;
+ 
+-    if (c > QUEUED_RUN && c <= QUEUED_STARVATION)
++    if (c > QUEUED_RUN && c <= QUEUED_PRODUCER_CPU)
+       saw_queue_setting = true;
+     switch (c) {
+     case QUEUED_RUN:
+@@ -160,6 +166,22 @@ main(int argc, char **argv)
+       }
+       break;
+ 
++    case QUEUED_WORKER_CPUS: {
++      string cpus = optarg;
++      size_t start = 0;
++      do {
++        const size_t end = cpus.find(',', start);
++        const string cpu = cpus.substr(start, end - start);
++        queued_worker_cpus.push_back(queued_number(cpu.c_str(), "queued-worker-cpus", 0, CPU_SETSIZE - 1));
++        if (end == string::npos) break;
++        start = end + 1;
++      } while (true);
++      break;
++    }
++    case QUEUED_PRODUCER_CPU:
++      queued_producer_cpu = queued_number(optarg, "queued-producer-cpu", 0, CPU_SETSIZE - 1);
++      break;
++
+     case QUEUED_BATCH:
+       queued_batch = queued_number(optarg, long_options[option_index].name, 1, UINT32_MAX);
+       break;
+@@ -295,6 +317,26 @@ main(int argc, char **argv)
+     return 1;
+   }
+   if (!queued_run_id.empty()) {
++    if (!queued_worker_cpus.empty() || queued_producer_cpu >= 0) {
++      cpu_set_t allowed;
++      if (queued_worker_cpus.size() != nthreads || queued_producer_cpu < 0 || pin_cpus ||
++          sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
++        cerr << "[ERROR] explicit placement requires one CPU per worker, a producer CPU, and no --pin-cpus" << endl;
++        return 1;
++      }
++      set<int> used;
++      used.insert(queued_producer_cpu);
++      if (!CPU_ISSET(queued_producer_cpu, &allowed)) {
++        cerr << "[ERROR] producer CPU is outside the allowed affinity mask" << endl;
++        return 1;
++      }
++      for (int cpu : queued_worker_cpus) {
++        if (!CPU_ISSET(cpu, &allowed) || !used.insert(cpu).second) {
++          cerr << "[ERROR] worker CPUs must be distinct and inside the allowed affinity mask" << endl;
++          return 1;
++        }
++      }
++    }
+     if (saw_starvation && !queued_mixed) {
+       cerr << "[ERROR] starvation threshold requires --queued-mixed" << endl;
+       return 1;
+@@ -422,12 +464,15 @@ main(int argc, char **argv)
+   }
+ #endif
+ 
++#ifndef NO_BDB
+   if (db_type == "bdb") {
+     const string cmd = "rm -rf " + basedir + "/db/*";
+     // XXX(stephentu): laziness
+     int ret UNUSED = system(cmd.c_str());
+     db = new bdb_wrapper("db", bench_type + ".db");
+-  } else if (db_type == "ndb-proto1") {
++  } else
++#endif
++  if (db_type == "ndb-proto1") {
+     // XXX: hacky simulation of proto1
+     db = new ndb_wrapper<transaction_proto2>(
+         logfiles, assignments, !nofsync, do_compress, fake_writes);
+diff --git a/benchmarks/request_driver.cc b/benchmarks/request_driver.cc
+index 5c918a8..3c7d334 100644
+--- a/benchmarks/request_driver.cc
++++ b/benchmarks/request_driver.cc
+@@ -422,7 +422,11 @@ void Driver::on_record_read(size_t worker) {
+         s.clock() < s.drain_deadline.load(std::memory_order_acquire)) {
+       const unsigned before = w.signal ? w.signal->captures() : 0;
+       if (w.signal) w.signal->window(scheduler.context, true);
+-      if (!w.signal || w.signal->captures() == before) scheduler.context.yield();
++      if (!w.signal || w.signal->captures() == before) {
++        if (s.config.policy == Policy::linux_signal)
++          ++w.notifications.voluntary_fallbacks;
++        scheduler.context.yield();
++      }
+       if (w.signal && !w.signal->continuation_ok()) throw std::runtime_error("signal continuation canary");
+       ++w.notifications.switches;
+     }
+@@ -719,6 +723,8 @@ void write_results(const Driver &driver, std::ostream &out, std::ostream &summar
+             << " signal_sends=" << n.signal_sends << " real_handlers=" << n.signal_handlers
+             << " async_captures=" << n.signal_captures << " signal_deferred=" << n.signal_deferred
+             << " signal_rearms=" << n.signal_rearms
++            << " queue_fallbacks=" << n.queue_fallbacks
++            << " voluntary_fallbacks=" << n.voluntary_fallbacks
+             << " switches=" << n.switches << " low_resumes=" << n.low_resumes << '\n';
+     const StarvationStats stats = driver.starvation_stats(i);
+     summary << "starvation phase=" << phase << " worker=" << i
+diff --git a/benchmarks/request_driver.h b/benchmarks/request_driver.h
+index 9ccaba7..c115fa9 100644
+--- a/benchmarks/request_driver.h
++++ b/benchmarks/request_driver.h
+@@ -40,6 +40,7 @@ struct NotificationStats {
+   uint64_t deliveries = 0;
+   uint64_t hints_consumed = 0;
+   uint64_t queue_fallbacks = 0;
++  uint64_t voluntary_fallbacks = 0;
+   uint64_t spurious_checks = 0;
+   uint64_t deferrals = 0;
+   uint64_t switches = 0;
+diff --git a/benchmarks/signal_backend.cc b/benchmarks/signal_backend.cc
+index 1791866..07195e8 100644
+--- a/benchmarks/signal_backend.cc
++++ b/benchmarks/signal_backend.cc
+@@ -169,6 +169,7 @@ SignalBackend::~SignalBackend() {
+ }
+ 
+ void SignalBackend::send() {
++  if (sends_.load() == UINT64_MAX) throw std::overflow_error("signal send counter overflow");
+   checked(pthread_kill(thread_, SIGUSR2), "pthread_kill SIGUSR2");
+   ++sends_;
+ }
+@@ -178,6 +179,7 @@ void SignalBackend::window(WorkerContext &context, bool eligible, unsigned round
+   context_ = &context;
+   eligible_ = eligible;
+   if (eligible && pending_) {
++    if (rearms_ == UINT64_MAX) throw std::overflow_error("signal rearm counter overflow");
+     checked(pthread_kill(thread_, SIGUSR2), "rearm deferred signal");
+     ++rearms_;
+   }
+@@ -185,6 +187,8 @@ void SignalBackend::window(WorkerContext &context, bool eligible, unsigned round
+   const uint64_t result = silo_signal_window(&mask, rounds);
+   continuation_ok_ &= result == uint64_t(rounds) * (uint64_t(rounds) + 1) / 2;
+   eligible_ = 0;
++  if (handlers_ == INT_MAX || captures_ == INT_MAX || deferred_ == INT_MAX || interior_ == INT_MAX)
++    throw std::overflow_error("signal handler counter saturated");
+ }
+ 
+ void SignalBackend::handler(int, siginfo_t *, void *raw) {
+diff --git a/benchmarks/signal_backend.h b/benchmarks/signal_backend.h
+index 1a5ebf2..ffd625e 100644
+--- a/benchmarks/signal_backend.h
++++ b/benchmarks/signal_backend.h
+@@ -19,8 +19,8 @@ public:
+   unsigned captures() const { return captures_; }
+   unsigned deferred() const { return deferred_; }
+   unsigned interior_captures() const { return interior_; }
+-  unsigned sends() const { return sends_.load(); }
+-  unsigned rearms() const { return rearms_; }
++  uint64_t sends() const { return sends_.load(); }
++  uint64_t rearms() const { return rearms_; }
+   void corrupt_next_capture(unsigned mask = 3) { corrupt_ = mask; } // GPR=1, SIMD=2; tests only.
+   bool continuation_ok() const { return continuation_ok_; }
+ private:
+@@ -38,7 +38,7 @@ private:
+   greg_t rip_ = 0, rsp_ = 0, rdi_ = 0;
+   sigset_t frame_mask_{};
+   volatile sig_atomic_t eligible_ = 0, handlers_ = 0, captures_ = 0, deferred_ = 0, corrupt_ = 0, interior_ = 0, pending_ = 0;
+-  std::atomic<unsigned> sends_{0};
+-  unsigned rearms_ = 0;
++  std::atomic<uint64_t> sends_{0};
++  uint64_t rearms_ = 0;
+   bool continuation_ok_ = true;
+ };
+diff --git a/masstree b/masstree
+--- a/masstree
++++ b/masstree
+@@ -1 +1 @@
+-Subproject commit 1150824e6a10a0384ba4bfed6b916ce62f96315f
++Subproject commit 1150824e6a10a0384ba4bfed6b916ce62f96315f-dirty
+diff --git a/replication/NATIVE_SIGNAL_REPLICATION_PLAN.md b/replication/NATIVE_SIGNAL_REPLICATION_PLAN.md
+index 952f91b..430001d 100644
+--- a/replication/NATIVE_SIGNAL_REPLICATION_PLAN.md
++++ b/replication/NATIVE_SIGNAL_REPLICATION_PLAN.md
+@@ -6,12 +6,42 @@ Project: reproduce the scheduling question from PreemptDB in Silo using the exis
+ 
+ In this project conversation, say **“Complete step 1”**, then **“Complete step 2”**, and so on. For an AI starting without this conversation, use:
+ 
+-> Read `replication/NATIVE_SIGNAL_REPLICATION_PLAN.md` and complete Step N. Follow its execution contract, inspect the existing code and saved project state, implement the work, validate it, and update the step record. Do not stop at proposing how to do it. Preserve unrelated local changes. Report actual results and any exact blocker.
++> Read `replication/NATIVE_SIGNAL_REPLICATION_PLAN.md` and work on Step N. Implement the requested changes and run the tests, benchmarks, and reruns, including long runs. Review the results, fix failures, and update the step record against its completion criteria. Preserve unrelated local changes.
+ 
+ Replace N with a step number. Numbers below are permanent within version 2. A request to complete one step does not request execution of every later step. Prerequisite repairs needed to finish that step are in scope; record them.
+ 
+ This is an execution specification, not a claim that the proposed helper tools already exist. Steps 1–15 create the local workflow and missing implementation. Steps 16–26 acquire/validate the native environment and collect measurements. Steps 27–35 turn that evidence into the final submission and retained project.
+ 
++## Implementation and testing
++
++The AI implements the work and runs the tests, benchmarks, validation,
++replays, and reruns, including long-running commands. It monitors execution,
++records the results, diagnoses failures, and fixes them. If a required host,
++credential, external action, or other prerequisite is unavailable, record
++the exact blocker and continue independent work.
++
++| Steps | Implementation work | What the AI runs or reviews |
++| --- | --- | --- |
++| 1–3 | Inventory the checkout, record the agreed scope, and scaffold the report. | Review the inventory, requirements, and scope against available checkout and course materials. |
++| 4–9 | Prepare the build, thread placement, signal counters, overhead probes, and run-acceptance checks. | Exercise the debug, optimized, and sanitizer cases. Check observed CPU placement and signal counters. Confirm the acceptance tool rejects the deliberately invalid fixtures specified in Step 9. |
++| 10–15 | Connect configuration generation, resumable execution, analysis, plotting, and packaging. | Run the small three-policy batch, interrupt and resume the runner, and replay the package. Check that each expected run is counted once and that regenerated tables agree with their inputs. |
++| 16–20 | Prepare host inventory, source staging, build identification, and native validation commands. | On bare-metal x86 Linux, record topology and the candidate binary hash, then run the Step 20 matrix. Resolve required failures before collecting performance data. |
++| 21–26 | Prepare matched pilot configurations, freeze the study design after the pilot, and generate collection commands. | Run pilots, then the first frozen Wait/Cooperative/Linux-signal triplet. Check matching inputs and run health before collecting the remaining triplets, boundary comparison, and overhead samples. |
++| 27–35 | Analyze accepted evidence, produce figures and course deliverables, and prepare replay and retention instructions. | Review exclusions and claims against raw runs, execute the independent package replay, and follow the submission conditions in Step 34. |
++
++For each run, record the working directory, prerequisites, commands, exit
++statuses, output or log paths, host and source revision in
++`replication/final/steps/NN.md`. Also record binary and config identifiers
++for benchmark runs. Preserve failure evidence and apply the numbered step's
++completion criteria to the observed results.
++
++For every future manual command handoff, place a runnable script in the
++repository-root `scrpt/` directory. The script captures
++standard output and standard error in `res.txt`. Include each command's exit
++status in that file and preserve failures through the script's exit status.
++State the working directory and whether a subsequent run overwrites or appends
++to the file. The user can return `res.txt` for review.
++
+ ## Execution contract for every step
+ 
+ The AI executing any step must:
+@@ -19,9 +49,9 @@ The AI executing any step must:
+ 1. Read this contract, the named step, applicable repository instructions, `replication/final/STATE.json`, and its prerequisite records. If state is absent, bootstrap the records described in Step 1 before continuing. Inspect actual source rather than assuming old status documents describe the current implementation.
+ 2. Read the inputs named by the step; locate definitions with `rg`/`rg --files`. Resolve routine engineering choices autonomously and document them. Reuse completed work after checking its hashes and relevance; do not duplicate valid measurements.
+ 3. Do the implementation or analysis requested. A design note alone does not finish an implementation task. Do not claim execution on a machine that was not accessible. Local/VM tests can validate development behavior but never satisfy a native measurement task.
+-4. Run checks appropriate to the change, save their commands, exit codes and outputs, and fix relevant failures. Do not invent successful checks, data, credentials, team information, or rubric requirements. Preserve failed attempts.
++4. Run the checks appropriate to the change, including long tests and benchmarks. Record observed results, preserve failed attempts, and fix relevant failures.
+ 5. Update `replication/final/steps/NN.md` and `replication/final/STATE.json` atomically. Record inputs, changed files, actual commands, results, artifact locations/hashes, limitations, status, and the next executable step. Distinguish code implemented, locally tested, and natively validated.
+-6. Mark a step `complete` only when its completion criteria are met. Otherwise use `blocked` with the exact missing input/access, completed preparatory work, and a concrete unblock instruction. Ask only for unavailable information or authorization; continue independent authorized preparation where useful.
++6. Mark a step `complete` only when its completion criteria are met. Use `in_progress` while execution or review remains. Use `blocked` for a missing prerequisite such as native-host access, and record what would unblock it. Continue independent authorized preparation where useful.
+ 7. End with a concise report of what changed, checks actually run, completion/blocker, and the next step. Link the important created files.
+ 
+ Status values: `pending`, `in_progress`, `blocked`, `complete`, `not_applicable`. A conditional requirement is `not_applicable` only with evidence that it does not apply. Initial steps may record unknown administrative requirements; those unknowns block final compliance/submission, not independent coding.
+diff --git a/replication/README.md b/replication/README.md
+index 63f887a..66a14c1 100644
+--- a/replication/README.md
++++ b/replication/README.md
+@@ -2,6 +2,10 @@
+ 
+ This directory contains the CS 6400 project roadmap, PACE workflow, and evidence collected so far.
+ 
++The [final-project plan](NATIVE_SIGNAL_REPLICATION_PLAN.md) uses
++`final/STATE.json` and `final/steps/` to track work. The AI runs the
++implementation checks and records results for each numbered step.
++
+ - [Implementation roadmap](IMPLEMENTATION_PLAN.md)
+ - [Progress tracker](IMPLEMENTATION_STATUS.md)
+ - [Original milestone plan](research-and-milestone-plan.md)
+diff --git a/replication/experiments/analyze.py b/replication/experiments/analyze.py
+index 6453a3c..3db5dca 100644
+--- a/replication/experiments/analyze.py
++++ b/replication/experiments/analyze.py
+@@ -211,9 +211,9 @@ def analyze_run(manifest, stdout, stderr, archived_success=False):
+     run.update(stock=None, queued=None, issues=[])
+     state = manifest.get("state")
+     status = "incomplete"
+-    if state in ("timed_out", "launch_failed", "interrupted") or manifest.get("exit_status") not in (None, 0):
++    if state in ("timed_out", "launch_failed", "interrupted", "invalid_placement") or manifest.get("exit_status") not in (None, 0):
+         status = "failed"
+-    elif manifest.get("exit_status") == 0 or archived_success:
++    elif (state == "finished" and manifest.get("exit_status") == 0) or archived_success:
+         status = "complete"
+     elif state == "archived":
+         status = "unverified"
+diff --git a/replication/experiments/run.py b/replication/experiments/run.py
+index 99c93f7..e817dab 100644
+--- a/replication/experiments/run.py
++++ b/replication/experiments/run.py
+@@ -9,6 +9,7 @@ import os
+ from pathlib import Path
+ import platform
+ import re
++import shutil
+ import socket
+ import subprocess
+ import tempfile
+@@ -72,7 +73,7 @@ def validate(config, allowed):
+     has_cooperative = False
+     has_context = False
+     for variant in config["variants"]:
+-        optional_variant = {"cpus", "policy"} if mode == "queued" else {"cpus"}
++        optional_variant = {"cpus", "policy", "worker_cpus", "producer_cpu", "numa_node"} if mode == "queued" else {"cpus"}
+         require(isinstance(variant, dict) and {"workers", "warehouses"} <= variant.keys()
+                 <= {"workers", "warehouses"} | optional_variant, "invalid variant keys")
+         workers, warehouses = variant["workers"], variant["warehouses"]
+@@ -97,6 +98,22 @@ def validate(config, allowed):
+                     and len(set(cpus)) == len(cpus), "cpus must be a nonempty list of distinct CPU IDs")
+             require(allowed is not None and set(cpus) <= set(allowed),
+                     "explicit cpus require Linux and must belong to the inherited allocation")
++        if "worker_cpus" in variant or "producer_cpu" in variant:
++            worker_cpus = variant.get("worker_cpus")
++            producer_cpu = variant.get("producer_cpu")
++            require(isinstance(worker_cpus, list) and len(worker_cpus) == workers
++                    and all(integer(cpu, 0, 1023) for cpu in worker_cpus)
++                    and integer(producer_cpu, 0, 1023)
++                    and len(set(worker_cpus + [producer_cpu])) == workers + 1,
++                    "placement requires distinct worker and producer CPUs")
++            mask = variant.get("cpus", allowed)
++            require(allowed is not None and mask is not None
++                    and set(worker_cpus + [producer_cpu]) <= set(mask)
++                    and set(worker_cpus + [producer_cpu]) <= set(allowed),
++                    "placement CPUs must belong to the process and inherited masks")
++        if "numa_node" in variant:
++            require(integer(variant["numa_node"], 0) and shutil.which("numactl") is not None,
++                    "numa_node requires a nonnegative node and numactl")
+     if has_context:
+         require("q2_variant" in queue, "Cooperative requires a mixed Q2 workload")
+     if "yield_interval" in config:
+@@ -195,8 +212,13 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
+             seeds["q2_supplier_loader"] = 51271928
+         for setting, value in queue.items():
+             benchmark += [f"--queued-{setting}", str(value)]
++        if "worker_cpus" in variant:
++            benchmark += ["--queued-worker-cpus", ",".join(map(str, variant["worker_cpus"])),
++                          "--queued-producer-cpu", str(variant["producer_cpu"])]
+     cpus = variant.get("cpus")
+     command = (["taskset", "--cpu-list", ",".join(map(str, cpus))] if cpus else []) + benchmark
++    if "numa_node" in variant:
++        command = ["numactl", "--membind", str(variant["numa_node"])] + command
+     workload = "TPC-C New-Order/Payment (I06)" if queue else "stock TPC-C mix"
+     if q2_variant:
+         workload = {
+@@ -215,7 +237,10 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
+         "variant": variant_index, "workers": workers, "warehouses": warehouses, "seeds": seeds,
+         "queue": queue, "phases_s": phases, "timeout_s": config["timeout_s"], "command": command,
+         "cpu_placement": {"inherited_allowed": allowed, "process_mask": cpus or allowed,
+-                          "worker_cpu_ids": None, "sender_cpu_id": None},
++                          "worker_cpu_ids": None, "sender_cpu_id": None,
++                          "requested_worker_cpu_ids": variant.get("worker_cpus"),
++                          "requested_sender_cpu_id": variant.get("producer_cpu"),
++                          "requested_memory_node": variant.get("numa_node")},
+         "policy": policy,
+         "q2_variant": q2_variant, "logging": "disabled", "workload": workload,
+         "yield_interval": yield_interval, "starvation_threshold": starvation_threshold,
+@@ -225,6 +250,41 @@ def plan_run(config, variant, repeat, variant_index, batch, binary, allowed):
+     }
+ 
+ 
++def record_placement(manifest, stderr_path):
++    placement = manifest["cpu_placement"]
++    workers = placement.get("requested_worker_cpu_ids")
++    if workers is None:
++        return True
++    expected = {("worker", index): cpu for index, cpu in enumerate(workers)}
++    expected[("producer", 0)] = placement["requested_sender_cpu_id"]
++    observations = {}
++    pattern = re.compile(r"^placement role=(worker|producer) worker=(\d+) tid=(\d+) "
++                         r"requested=(\d+) effective=(\d+) observed=(-?\d+) phase=(start|end)$")
++    for line in stderr_path.read_text(encoding="utf-8", errors="replace").splitlines():
++        match = pattern.fullmatch(line)
++        if not match:
++            continue
++        role, worker, tid, requested, effective, observed, phase = match.groups()
++        key = (role, int(worker), phase)
++        if key in observations:
++            return False
++        observations[key] = tuple(map(int, (tid, requested, effective, observed)))
++    for (role, worker), cpu in expected.items():
++        start = observations.get((role, worker, "start"))
++        end = observations.get((role, worker, "end"))
++        if not start or not end or start[0] != end[0] or start[1:] != (cpu, cpu, cpu) or end[1:] != (cpu, cpu, cpu):
++            return False
++    if len(observations) != 2 * len(expected):
++        return False
++    placement["worker_cpu_ids"] = workers
++    placement["sender_cpu_id"] = placement["requested_sender_cpu_id"]
++    placement["observed_threads"] = [
++        {"role": role, "worker": worker, "tid": observations[(role, worker, "start")][0], "cpu": cpu}
++        for (role, worker), cpu in expected.items()
++    ]
++    return True
++
++
+ def execute(run_dir, manifest):
+     metadata_path = run_dir / "manifest.json"
+     manifest.update(state="running", exit_status=None, started_at_utc=utc_now())
+@@ -246,6 +306,9 @@ def execute(run_dir, manifest):
+     except OSError as error:
+         manifest.update(state="launch_failed", error=str(error))
+     finally:
++        if manifest["state"] == "finished" and manifest["exit_status"] == 0:
++            if not record_placement(manifest, run_dir / "stderr.log"):
++                manifest.update(state="invalid_placement", error="missing or inconsistent thread placement evidence")
+         manifest.update(finished_at_utc=utc_now(), wall_elapsed_s=time.monotonic() - start)
+         write_json(metadata_path, manifest)
+     return manifest["state"] == "finished" and manifest["exit_status"] == 0
+diff --git a/replication/tests/batched_notification_cases.h b/replication/tests/batched_notification_cases.h
+index d2c01d4..08895a8 100644
+--- a/replication/tests/batched_notification_cases.h
++++ b/replication/tests/batched_notification_cases.h
+@@ -147,6 +147,8 @@ inline void transition_case(queued::ServiceTransition target, unsigned mode,
+   BATCH_CHECK(publications == 2 && stats.publication_passes == 2 && stats.admitted_high == 4);
+   BATCH_CHECK(stats.deliveries == transport.deliveries + (signal_backend() ? publications : 0) && stats.deferrals == 2);
+   BATCH_CHECK(!signal_backend() || stats.signal_captures > 0);
++  BATCH_CHECK(!signal_backend() ||
++              stats.signal_captures + stats.voluntary_fallbacks == stats.switches);
+   BATCH_CHECK(stats.spurious_checks >= 1 && stats.queue_fallbacks >= 1 && !stats.pending_hint);
+   BATCH_CHECK(stats.switches == switches && stats.high_entries == switches &&
+               stats.empty_checks == switches && stats.low_resumes == switches);
+diff --git a/replication/tests/signal_backend_test.cc b/replication/tests/signal_backend_test.cc
+index ebca5b1..6343eb5 100644
+--- a/replication/tests/signal_backend_test.cc
++++ b/replication/tests/signal_backend_test.cc
+@@ -6,6 +6,7 @@
+ #include <stdexcept>
+ #include <thread>
+ #include <chrono>
++#include <sched.h>
+ 
+ static void check_at(bool ok, int line) { if (!ok) { std::fprintf(stderr, "FAIL signal backend line=%d\n", line); std::abort(); } }
+ #define check(value) check_at((value), __LINE__)
+@@ -39,6 +40,21 @@ struct Test {
+ };
+ 
+ int main() {
++  int receiver_cpu = -1, sender_cpu = -1;
++  const char *cpus = std::getenv("SILO_SIGNAL_TEST_CPUS");
++  if (cpus) {
++    char extra;
++    cpu_set_t allowed;
++    check(std::sscanf(cpus, "%d,%d%c", &receiver_cpu, &sender_cpu, &extra) == 2);
++    check(receiver_cpu >= 0 && receiver_cpu < CPU_SETSIZE &&
++          sender_cpu >= 0 && sender_cpu < CPU_SETSIZE && receiver_cpu != sender_cpu);
++    check(sched_getaffinity(0, sizeof(allowed), &allowed) == 0 &&
++          CPU_ISSET(receiver_cpu, &allowed) && CPU_ISSET(sender_cpu, &allowed));
++    cpu_set_t receiver_mask;
++    CPU_ZERO(&receiver_mask);
++    CPU_SET(receiver_cpu, &receiver_mask);
++    check(sched_setaffinity(0, sizeof(receiver_mask), &receiver_mask) == 0);
++  }
+   for (unsigned corrupt : {0u, 1u, 2u}) {
+     Test test(corrupt);
+     WorkerContext context(Test::run, &test);
+@@ -48,6 +64,12 @@ int main() {
+     // protected sends above finish before releasing it at the first handoff.
+     std::atomic<bool> start{false};
+     std::thread sender([&] {
++      if (sender_cpu >= 0) {
++        cpu_set_t sender_mask;
++        CPU_ZERO(&sender_mask);
++        CPU_SET(sender_cpu, &sender_mask);
++        check(sched_setaffinity(0, sizeof(sender_mask), &sender_mask) == 0);
++      }
+       while (!start.load() || !test.ready.load()) std::this_thread::yield();
+       while (!stop.load()) {
+         test.signal.send();
+diff --git a/replication/tests/test_i05_experiments.py b/replication/tests/test_i05_experiments.py
+index 46fe1c5..602bf3f 100644
+--- a/replication/tests/test_i05_experiments.py
++++ b/replication/tests/test_i05_experiments.py
+@@ -7,6 +7,7 @@ import subprocess
+ import sys
+ import tempfile
+ import unittest
++from unittest.mock import patch
+ 
+ 
+ REPLICATION = Path(__file__).resolve().parents[1]
+@@ -20,6 +21,20 @@ import run
+ 
+ 
+ class AnalysisTests(unittest.TestCase):
++    def test_invalid_placement_is_failed_with_zero_exit_status(self):
++        manifest = {"format": "queued", "state": "invalid_placement", "exit_status": 0,
++                    "run_id": "fixture", "phases_s": {"measurement": 1}}
++        result = analyze.analyze_run(manifest, FIXTURES / "queued.tsv", FIXTURES / "queued.err")
++        self.assertEqual(result["issues"], [])
++        self.assertEqual(result["status"], "failed")
++
++    def test_running_manifest_is_not_complete(self):
++        manifest = {"format": "queued", "state": "running", "exit_status": 0,
++                    "run_id": "fixture", "phases_s": {"measurement": 1}}
++        result = analyze.analyze_run(manifest, FIXTURES / "queued.tsv", FIXTURES / "queued.err")
++        self.assertEqual(result["issues"], [])
++        self.assertEqual(result["status"], "incomplete")
++
+     def test_stock_columns_and_units(self):
+         stock = analyze.parse_stock((FIXTURES / "stock.stdout").read_text(), "runtime: 1.003 sec\n")
+         self.assertEqual(list(stock.values()), [100, 90, 0.0125, 0.003, 4.5, 12.5, 1.003])
+@@ -139,6 +154,54 @@ class ReportTests(unittest.TestCase):
+ 
+ 
+ class RunnerTests(unittest.TestCase):
++    def test_placement_evidence_requires_matching_endpoints(self):
++        manifest = {"cpu_placement": {"requested_worker_cpu_ids": [3],
++                                      "requested_sender_cpu_id": 1,
++                                      "worker_cpu_ids": None, "sender_cpu_id": None}}
++        with tempfile.TemporaryDirectory() as temp:
++            log = Path(temp) / "stderr.log"
++            log.write_text(
++                "placement role=producer worker=0 tid=10 requested=1 effective=1 observed=1 phase=start\n"
++                "placement role=worker worker=0 tid=11 requested=3 effective=3 observed=3 phase=start\n"
++                "placement role=worker worker=0 tid=11 requested=3 effective=3 observed=3 phase=end\n"
++                "placement role=producer worker=0 tid=10 requested=1 effective=1 observed=1 phase=end\n")
++            self.assertTrue(run.record_placement(manifest, log))
++            self.assertEqual(manifest["cpu_placement"]["worker_cpu_ids"], [3])
++            log.write_text(log.read_text().replace("tid=11 requested=3 effective=3 observed=3 phase=end",
++                                                   "tid=12 requested=3 effective=3 observed=3 phase=end"))
++            self.assertFalse(run.record_placement(manifest, log))
++
++    def test_numa_binding_requires_tool_and_is_passed_to_command(self):
++        config = json.loads((EXPERIMENTS / "configs" / "queued-tpcc-smoke.json").read_text())
++        variant = config["variants"][0]
++        variant["numa_node"] = 1
++        with patch.object(run.shutil, "which", return_value=None):
++            with self.assertRaisesRegex(ValueError, "numactl"):
++                run.validate(config, [1, 2, 3])
++        with patch.object(run.shutil, "which", return_value="/usr/bin/numactl"):
++            run.validate(config, [1, 2, 3])
++        planned = run.plan_run(config, variant, 1, 1, Path("/tmp/batch"),
++                               Path("/tmp/dbtest"), [1, 2, 3])
++        self.assertEqual(planned["command"][:3], ["numactl", "--membind", "1"])
++        self.assertEqual(planned["cpu_placement"]["requested_memory_node"], 1)
++
++    def test_explicit_worker_and_producer_placement(self):
++        config = json.loads((EXPERIMENTS / "configs" / "queued-tpcc-smoke.json").read_text())
++        variant = config["variants"][0]
++        variant.update(worker_cpus=[3], producer_cpu=1, cpus=[1, 3])
++        run.validate(config, [1, 2, 3])
++        planned = run.plan_run(config, variant, 1, 1, Path("/tmp/batch"),
++                               Path("/tmp/dbtest"), [1, 2, 3])
++        self.assertIn("--queued-worker-cpus", planned["command"])
++        self.assertEqual(planned["cpu_placement"]["requested_worker_cpu_ids"], [3])
++        self.assertIsNone(planned["cpu_placement"]["worker_cpu_ids"])
++        variant["producer_cpu"] = 3
++        with self.assertRaises(ValueError):
++            run.validate(config, [1, 2, 3])
++        variant["producer_cpu"] = 2
++        with self.assertRaises(ValueError):
++            run.validate(config, [1, 2, 3])
++
+     def test_matrix_continues_after_failure_and_retains_outputs(self):
+         config = json.loads((EXPERIMENTS / "configs" / "stock-tpcc-2wh.json").read_text())
+         config.update(repeats=2, timeout_s=10)
+diff --git a/replication/tests/validate_signal_backend.sh b/replication/tests/validate_signal_backend.sh
+index 99d0ab3..2069d97 100644
+--- a/replication/tests/validate_signal_backend.sh
++++ b/replication/tests/validate_signal_backend.sh
+@@ -4,6 +4,7 @@ set -euxo pipefail
+ test "$(uname -s)" = Linux
+ test "$(uname -m)" = x86_64
+ test $# = 1
++environment_label=${SILO_ENVIRONMENT_LABEL:-Linux-signal backend in emulated Linux}
+ mkdir -p "$1"
+ evidence=$(cd "$1" && pwd)
+ exec > >(tee "$evidence/validation.log") 2>&1
+@@ -11,7 +12,8 @@ trap 'status=$?; printf "%s\n" "$status" > "$evidence/exit-status"' EXIT
+ git rev-parse HEAD > "$evidence/source-base"
+ git diff --binary HEAD > "$evidence/source-tracked.diff"
+ test "$(git -C masstree rev-parse HEAD)" = 1150824e6a10a0384ba4bfed6b916ce62f96315f
+-{ uname -a; cat /etc/os-release; c++ --version; getconf GNU_LIBC_VERSION; lscpu; taskset -pc "$$"; } > "$evidence/environment.log"
++{ uname -a; cat /etc/os-release; c++ --version; getconf GNU_LIBC_VERSION; lscpu; taskset -pc "$$";
++  echo "SILO_SIGNAL_TEST_CPUS=${SILO_SIGNAL_TEST_CPUS:-unset}"; } > "$evidence/environment.log"
+ sha256sum Makefile preemption.h benchmarks/{request_driver.*,worker_context.*,signal_backend.*,bench.cc,dbtest.cc,tpcc_q2.h} \
+   replication/tests/{signal_backend_test.cc,batched_notification_cases.h,batched_notifications_test.cc,starvation_cases.h,starvation_test.cc,tpcc_mixed_test.cc,validate_signal_backend.sh,test_i05_experiments.py} \
+   replication/experiments/run.py replication/experiments/configs/queued-signal-*.json > "$evidence/source.sha256"
+@@ -48,10 +50,21 @@ for build in wait cooperative; do
+ done
+ python3 -B -m unittest discover -s replication/tests -p test_i05_experiments.py -v > "$evidence/experiments.log" 2>&1
+ objdump -d -C "$evidence/signal-optimized" | gzip > "$evidence/signal-disassembly.txt.gz"
+-git apply replication/results/mac01-mac02/build-compatibility.diff
++patch=replication/results/mac01-mac02/build-compatibility.diff
++engine_options=(MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1)
++if grep -q '^BDB ?= 1$' Makefile && grep -q '^OPTFLAGS ?=' Makefile; then
++  engine_options+=(BDB=0 "OPTFLAGS=${SILO_OPTFLAGS:--O1 -funroll-loops -fno-omit-frame-pointer}")
++elif git apply --check "$patch"; then
++  git apply "$patch"
++elif git apply --reverse --check "$patch"; then
++  echo "Compatibility patch already applied"
++else
++  echo "Compatibility patch does not match this checkout" >&2
++  exit 1
++fi
+ make -j1 -C third-party/lz4 library > "$evidence/build.log" 2>&1
+-make -j1 MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1 masstree/config.h >> "$evidence/build.log" 2>&1
+-make -j2 MYSQL=0 USE_MALLOC_MODE=0 WORKER_CONTEXTS=1 dbtest tpcc_mixed_test silo_context_test >> "$evidence/build.log" 2>&1
++make -j1 "${engine_options[@]}" masstree/config.h >> "$evidence/build.log" 2>&1
++make -j2 "${engine_options[@]}" dbtest tpcc_mixed_test silo_context_test >> "$evidence/build.log" 2>&1
+ out=out-perf.masstree.contexts
+ timeout -k 5s 120s "./$out/replication/tests/tpcc_mixed_test" signal > "$evidence/tpcc-signal.log" 2>&1
+ timeout -k 5s 120s "./$out/replication/tests/tpcc_mixed_test" > "$evidence/tpcc-checkpoint.log" 2>&1
+@@ -59,14 +72,14 @@ timeout -k 5s 120s "./$out/replication/tests/silo_context_test" > "$evidence/sil
+ for threshold in 25 100; do
+   python3 -B replication/experiments/run.py "replication/experiments/configs/queued-signal-$threshold.json" \
+     --source "$PWD" --dbtest "$out/benchmarks/dbtest" --output "$evidence/pressure-$threshold" \
+-    --build-info "Linux-signal backend in emulated Linux; GCC 11.4; WORKER_CONTEXTS=1; archived MAC-01 compatibility patch"
++    --build-info "$environment_label; WORKER_CONTEXTS=1; compiler and flags in environment.log and build.log"
+   batches=("$evidence/pressure-$threshold"/*/batch.json)
+   test "${#batches[@]}" = 1
+   batch=${batches[0]%/batch.json}
+   python3 -B replication/experiments/analyze.py --output "$evidence/analysis-$threshold" batch "$batch"
+   python3 -B replication/experiments/report.py "$evidence/analysis-$threshold/analysis.json" --output "$evidence/report-$threshold" \
+-    --label "Linux-signal backend in emulated Linux; local functional pressure; monotonic ns" --require-complete
++    --label "$environment_label; functional pressure; monotonic ns" --require-complete
+ done
+ sha256sum "$out"/benchmarks/dbtest "$out"/replication/tests/{tpcc_mixed_test,silo_context_test} \
+   "$evidence"/{signal,batched_notifications,starvation}-{debug,optimized,ubsan} > "$evidence/artifacts.sha256"
+-echo 'PASS MAC-09 Linux-signal backend in emulated Linux; MAC-07/MAC-08 signal repetitions'
++echo "PASS $environment_label; MAC-07/MAC-08 signal repetitions"
+diff --git a/util.h b/util.h
+index a63f7ae..bb134ef 100644
+--- a/util.h
++++ b/util.h
+@@ -21,6 +21,9 @@
+ #include "macros.h"
+ #include "small_vector.h"
+ 
++template <typename A, typename B>
++std::ostream &operator<<(std::ostream &o, const std::pair<A, B> &p);
++
+ namespace util {
+ 
+ // padded, aligned primitives

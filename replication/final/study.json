@@ -1,0 +1,357 @@
+{
+  "schema_version": 1,
+  "frozen": false,
+  "planning_only": true,
+  "host": null,
+  "source": null,
+  "binary": null,
+  "settings": {
+    "batch_per_worker": 4,
+    "interval_us": 1000,
+    "global_capacity_per_worker": 4,
+    "worker_capacity": 4,
+    "warmup_s": 5,
+    "measurement_s": 30,
+    "drain_limit_s": 30,
+    "timeout_s": 900,
+    "starvation_threshold": 100,
+    "q2_variant": "q2_min_stock_v1"
+  },
+  "pilots": [
+    {
+      "workers": 1,
+      "warehouses": 1,
+      "policy": "wait"
+    },
+    {
+      "workers": 1,
+      "warehouses": 1,
+      "policy": "cooperative"
+    },
+    {
+      "workers": 1,
+      "warehouses": 1,
+      "policy": "linux-signal"
+    },
+    {
+      "workers": 2,
+      "warehouses": 2,
+      "policy": "wait"
+    },
+    {
+      "workers": 2,
+      "warehouses": 2,
+      "policy": "cooperative"
+    },
+    {
+      "workers": 2,
+      "warehouses": 2,
+      "policy": "linux-signal"
+    },
+    {
+      "workers": 8,
+      "warehouses": 8,
+      "policy": "wait"
+    },
+    {
+      "workers": 8,
+      "warehouses": 8,
+      "policy": "cooperative"
+    },
+    {
+      "workers": 8,
+      "warehouses": 8,
+      "policy": "linux-signal"
+    }
+  ],
+  "invocations": [
+    {
+      "series": "main",
+      "seed": 1,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 1,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 1,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 2,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 2,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 2,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 3,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 3,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 3,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 4,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 4,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 4,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 5,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 5,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 5,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 6,
+      "policy": "cooperative",
+      "cooperative_interval": 10000,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 6,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "main",
+      "seed": 6,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 1,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 1,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 1,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 2,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 2,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 2,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 3,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 3,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 3,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 4,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 4,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 4,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 5,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 5,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 5,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 6,
+      "policy": "cooperative",
+      "cooperative_interval": 1,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 6,
+      "policy": "wait",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    },
+    {
+      "series": "matched-boundary",
+      "seed": 6,
+      "policy": "linux-signal",
+      "cooperative_interval": null,
+      "workers": 8,
+      "warehouses": 8
+    }
+  ]
+}

@@ -21,6 +21,9 @@
 #include "macros.h"
 #include "small_vector.h"
 
+template <typename A, typename B>
+std::ostream &operator<<(std::ostream &o, const std::pair<A, B> &p);
+
 namespace util {
 
 // padded, aligned primitives

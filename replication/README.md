@@ -2,6 +2,10 @@
 
 This directory contains the CS 6400 project roadmap, PACE workflow, and evidence collected so far.
 
+The [final-project plan](NATIVE_SIGNAL_REPLICATION_PLAN.md) uses
+`final/STATE.json` and `final/steps/` to track work. The AI runs the
+implementation checks and records results for each numbered step.
+
 - [Implementation roadmap](IMPLEMENTATION_PLAN.md)
 - [Progress tracker](IMPLEMENTATION_STATUS.md)
 - [Original milestone plan](research-and-milestone-plan.md)
