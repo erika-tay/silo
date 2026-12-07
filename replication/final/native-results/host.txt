@@ -1,0 +1,115 @@
+Linux bighusky2.cc.gatech.edu 6.8.0-151-generic #151-Ubuntu SMP PREEMPT_DYNAMIC Wed Nov 11 01:28:36 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           46 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  48
+On-line CPU(s) list:                     0-47
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) Gold 6226 CPU @ 2.70GHz
+CPU family:                              6
+Model:                                   85
+Thread(s) per core:                      2
+Core(s) per socket:                      12
+Socket(s):                               2
+Stepping:                                7
+CPU(s) scaling MHz:                      33%
+CPU max MHz:                             3700.0000
+CPU min MHz:                             1200.0000
+BogoMIPS:                                5400.00
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb cat_l3 cdp_l3 intel_ppin ssbd mba ibrs ibpb stibp ibrs_enhanced tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid cqm mpx rdt_a avx512f avx512dq rdseed adx smap clflushopt clwb intel_pt avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local dtherm ida arat pln pts hwp hwp_act_window hwp_epp hwp_pkg_req vnmi pku ospke avx512_vnni md_clear flush_l1d arch_capabilities ibpb_exit_to_user
+Virtualization:                          VT-x
+L1d cache:                               768 KiB (24 instances)
+L1i cache:                               768 KiB (24 instances)
+L2 cache:                                24 MiB (24 instances)
+L3 cache:                                38.5 MiB (2 instances)
+NUMA node(s):                            2
+NUMA node0 CPU(s):                       0-11,24-35
+NUMA node1 CPU(s):                       12-23,36-47
+Vulnerability Gather data sampling:      Mitigation; Microcode
+Vulnerability Indirect target selection: Mitigation; Aligned branch/return thunks
+Vulnerability Itlb multihit:             KVM: Mitigation: VMX disabled
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Mitigation; Clear CPU buffers; SMT vulnerable
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Mitigation; Enhanced IBRS
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Mitigation; TSX disabled
+Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspace
+CPU CORE SOCKET NODE ONLINE
+  0    0      0    0    yes
+  1    1      0    0    yes
+  2    2      0    0    yes
+  3    3      0    0    yes
+  4    4      0    0    yes
+  5    5      0    0    yes
+  6    6      0    0    yes
+  7    7      0    0    yes
+  8    8      0    0    yes
+  9    9      0    0    yes
+ 10   10      0    0    yes
+ 11   11      0    0    yes
+ 12   12      1    1    yes
+ 13   13      1    1    yes
+ 14   14      1    1    yes
+ 15   15      1    1    yes
+ 16   16      1    1    yes
+ 17   17      1    1    yes
+ 18   18      1    1    yes
+ 19   19      1    1    yes
+ 20   20      1    1    yes
+ 21   21      1    1    yes
+ 22   22      1    1    yes
+ 23   23      1    1    yes
+ 24    0      0    0    yes
+ 25    1      0    0    yes
+ 26    2      0    0    yes
+ 27    3      0    0    yes
+ 28    4      0    0    yes
+ 29    5      0    0    yes
+ 30    6      0    0    yes
+ 31    7      0    0    yes
+ 32    8      0    0    yes
+ 33    9      0    0    yes
+ 34   10      0    0    yes
+ 35   11      0    0    yes
+ 36   12      1    1    yes
+ 37   13      1    1    yes
+ 38   14      1    1    yes
+ 39   15      1    1    yes
+ 40   16      1    1    yes
+ 41   17      1    1    yes
+ 42   18      1    1    yes
+ 43   19      1    1    yes
+ 44   20      1    1    yes
+ 45   21      1    1    yes
+ 46   22      1    1    yes
+ 47   23      1    1    yes
+available: 2 nodes (0-1)
+node 0 cpus: 0 1 2 3 4 5 6 7 8 9 10 11 24 25 26 27 28 29 30 31 32 33 34 35
+node 0 size: 192047 MB
+node 0 free: 181969 MB
+node 1 cpus: 12 13 14 15 16 17 18 19 20 21 22 23 36 37 38 39 40 41 42 43 44 45 46 47
+node 1 size: 193524 MB
+node 1 free: 178847 MB
+node distances:
+node   0   1 
+  0:  10  21 
+  1:  21  10 
+pid 774673's current affinity list: 0-47
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+glibc 2.39
+ 03:39:27 up 6 days, 14:04,  2 users,  load average: 0.05, 0.31, 0.28
+               total        used        free      shared  buff/cache   available
+Mem:          385571        5114      360816           6       22063      380457
+Swap:           8191           0        8191

@@ -1,0 +1,120 @@
+{
+  "contract_version": 1,
+  "batch_id": "control-seed3-n8dma1ar",
+  "config": {
+    "name": "control-seed3",
+    "format": "queued",
+    "policy": "wait",
+    "yield_interval": 1,
+    "variants": [
+      {
+        "workers": 8,
+        "warehouses": 8,
+        "policy": "linux-signal",
+        "worker_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "producer_cpu": 8,
+        "numa_node": 0
+      },
+      {
+        "workers": 8,
+        "warehouses": 8,
+        "policy": "wait",
+        "worker_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "producer_cpu": 8,
+        "numa_node": 0
+      },
+      {
+        "workers": 8,
+        "warehouses": 8,
+        "policy": "cooperative",
+        "worker_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "producer_cpu": 8,
+        "numa_node": 0
+      }
+    ],
+    "repeats": 1,
+    "phases_s": {
+      "warmup": 5,
+      "measurement": 30,
+      "drain_limit": 30
+    },
+    "timeout_s": 900,
+    "queue": {
+      "first_seed": 3,
+      "interval_us": 1000,
+      "batch_per_worker": 4,
+      "global_capacity_per_worker": 4,
+      "worker_capacity": 4,
+      "q2_variant": "q2_min_stock_v1"
+    },
+    "starvation_threshold": 100
+  },
+  "created_at_utc": "2026-12-07T08:57:28+00:00",
+  "hostname": "bighusky2.cc.gatech.edu",
+  "platform": "Linux-6.8.0-151-generic-x86_64-with-glibc2.39",
+  "slurm_job_id": null,
+  "source_checkout": "/tmp/etay6/silo-work",
+  "revisions": {
+    "masstree": {
+      "head": "1150824e6a10a0384ba4bfed6b916ce62f96315f",
+      "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "untracked_paths": []
+    },
+    "silo": {
+      "head": "efa37a791222172f75f2c8dbb6cf953e1c98a287",
+      "tracked_diff_sha256": "69005cd8229b1558d435438dc6415180507df2a1086765bed4f78e40507b3b5a",
+      "untracked_paths": [
+        "replication/final/configs/final/control-seed1.json",
+        "replication/final/configs/final/control-seed2.json",
+        "replication/final/configs/final/control-seed3.json",
+        "replication/final/configs/final/control-seed4.json",
+        "replication/final/configs/final/control-seed5.json",
+        "replication/final/configs/final/control-seed6.json",
+        "replication/final/configs/final/main-seed1.json",
+        "replication/final/configs/final/main-seed2.json",
+        "replication/final/configs/final/main-seed3.json",
+        "replication/final/configs/final/main-seed4.json",
+        "replication/final/configs/final/main-seed5.json",
+        "replication/final/configs/final/main-seed6.json",
+        "replication/final/configs/smoke-8w.json",
+        "replication/final/gen_study.py",
+        "replication/final/summarize.py"
+      ]
+    }
+  },
+  "binary_sha256": "282973d5eedef0476b43b5c4131e617ec980b706a754a9cb2c5574dc7790899b",
+  "build_info": "g++ 13.3 -O1 -funroll-loops -fno-omit-frame-pointer MODE=perf WORKER_CONTEXTS=1 BDB=0",
+  "tool_sha256": "aa84e6a43543b67c9d337c0a3b0b227745d12f712f14a306f9f2a6b583afe107",
+  "run_ids": [
+    "control-seed3-n8dma1ar-r1-v1",
+    "control-seed3-n8dma1ar-r1-v2",
+    "control-seed3-n8dma1ar-r1-v3"
+  ]
+}
